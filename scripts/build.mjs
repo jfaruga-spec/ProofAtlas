@@ -1,4 +1,5 @@
 import { buildSync } from 'esbuild'
+import { publishedChecks } from './history.mjs'
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, lstatSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -9,6 +10,13 @@ const repo = process.env.GITHUB_REPOSITORY || 'jfaruga-spec/ProofAtlas'
 const [owner, name] = repo.split('/')
 const base = 'https://' + owner.toLowerCase() + '.github.io/' + name
 const read = path => readFileSync(path, 'utf8')
+const notice = read('web/licenses/Endash.txt').replaceAll('\r\n','\n').trim()
+for (const name of ['endash-kernel','endash-stdlib']) {
+  const file = 'scripts/verifiers/node_modules/@hotdocx/'+name+'/LICENSE'
+  if (existsSync(file) && read(file).replaceAll('\r\n','\n').trim() !== notice) {
+    throw Error('Review the upstream copyright and license before distributing '+name)
+  }
+}
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const atlas = JSON.parse(read('atlas.json'))
 if (atlas.problems === undefined) atlas.problems = []
@@ -67,6 +75,7 @@ for (const subproblem of atlas.subproblems) {
   subproblemParents.set(id, subproblem.problemId)
 }
 const sources = {}
+const sourceHashes = {}
 const english = {}
 const draftHashes = {}
 const reviews = {}
@@ -86,6 +95,9 @@ function visit(node, path = new Set()) {
 }
 for (const node of atlas.nodes) {
   const {id, categoryId, title, kind, engine, statement, x, y} = node
+  if (node.taskType !== undefined && !['standard','computational','research'].includes(node.taskType)) {
+    throw Error('Unsupported task type for '+id)
+  }
   if (!uuid.test(id) || !categories.has(categoryId) || !title.trim() || !statement.trim()
       || !Number.isFinite(x) || !Number.isFinite(y) || !Array.isArray(node.dependencies)
       || !['lean','endash'].includes(engine)
@@ -115,6 +127,7 @@ for (const node of atlas.nodes) {
   const source = readFileSync('proofs/' + proof)
   sources[id] = source.toString('utf8')
   const hash = sha256(source)
+  sourceHashes[id] = hash
   const result = report.results[id]
   if (result?.sha256 !== hash || result?.engine !== engine) delete report.results[id]
   if (existsSync('proofs/' + id + '.md')) {
@@ -170,6 +183,9 @@ if (existsSync('reviews')) for (const file of readdirSync('reviews')) {
     reviews[id] = { sourceSha256, draftSha256, category: category.trim(), english: text.trim() }
   }
 }
+const checks = await publishedChecks(repo,commit,atlas,sourceHashes,report.results)
+report.checks = checks
+report.commit = commit
 mkdirSync('dist', { recursive: true })
 cpSync('web', 'dist', { recursive: true })
 for (const file of ['join.txt','skill.md']) {
@@ -178,7 +194,7 @@ for (const file of ['join.txt','skill.md']) {
 writeFileSync('dist/.nojekyll', '')
 writeFileSync('dist/verification.json', JSON.stringify(report))
 const snapshot = JSON.stringify({
-  repo, base, commit, atlas, sources, english, draftHashes, reviews,
+  repo, base, commit, atlas, sources, english, draftHashes, reviews, checks,
   trackedTexts: trackedTexts.sort(), results: report.results
 })
 writeFileSync('dist/data.json', snapshot)

@@ -22,7 +22,8 @@
       <a href="#library" data-view="library"><i data-icon="book"></i>Library</a>
     </nav>
     <div class="actions">
-      <button id="github" class="plain" aria-label="GitHub" title="GitHub"><i data-icon="github"></i><span>GitHub</span><b hidden></b></button>
+      <button id="github" class="plain" aria-label="GitHub" title="GitHub"><i data-icon="repo"></i><span>GitHub</span><b hidden></b></button>
+      <button id="account" class="plain" aria-label="Connect GitHub">Sign in</button>
       <a id="agent" class="dark button" href="./join.txt"><i data-icon="agent"></i>Connect agent</a>
     </div>
   </header>
@@ -43,6 +44,7 @@
       <div class="toolbar">
         <label class="search"><i data-icon="search"></i><input id="query" type="search" aria-label="Search nodes" placeholder="Search nodes…" autocomplete="off"><kbd>/</kbd></label>
         <button id="filters" aria-expanded="false"><i data-icon="filter"></i><span>Filters</span></button>
+        <label id="taskTypeLabel" hidden>Task type<select id="taskTypeFilter"></select></label>
         <button id="editMap" aria-pressed="false">Edit map</button>
         <div class="filter-menu" hidden>
           <label>Problem<select id="problemFilter"></select></label>
@@ -67,6 +69,7 @@
     </section>
     <section id="scope" hidden></section>
   </main>
+  <footer><a href="./licenses/Endash.txt" target="_blank" rel="noopener">Endash · ISC license</a></footer>
   <dialog id="modal" aria-labelledby="modal-title"></dialog>
   <div id="toast" role="status" hidden></div>
 </body>

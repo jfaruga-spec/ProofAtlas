@@ -8,7 +8,10 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 process.chdir(fileURLToPath(new URL('../', import.meta.url)));
 const ttl = 2 * 60 * 60 * 1000;
 const leasePrefix = 'ProofAtlas lease ';
+const taskTypes = ['computational', 'standard', 'research'];
 const queues = {
+  checkstatement: { title: 'Statement check', check: 'statement target, decision and review note' },
+  checkproof: { title: 'Proof check', check: 'verified proof target, decision and review note' },
   prove: { title: 'Proof', check: 'formal source' },
   english: { title: 'English draft', check: 'source hash and nonempty text' },
   librarian: { title: 'Library review', check: 'source and draft hashes, category and reviewed text' },
@@ -76,14 +79,16 @@ function publishedSource(path, expectedBlob) {
   return lf;
 }
 
-async function verifiedResults(repo) {
+async function verificationReport(repo, sha) {
   const url = process.env.PROOFATLAS_VERIFICATION_URL
     || 'https://' + repo.owner.login + '.github.io/' + repo.name + '/verification.json';
   const response = await fetch(url, { signal: AbortSignal.timeout(20000), cache: 'no-store' });
   requireThat(response.ok, 'Cannot load ' + url + ' (HTTP ' + response.status + ').');
   const data = await response.json();
   requireThat(data.results && typeof data.results === 'object', 'Missing verification results.');
-  return data.results;
+  requireThat(data.commit === sha, 'Published verification is behind the current branch. Retry once the site updates.');
+  requireThat(data.checks && typeof data.checks === 'object', 'Missing published Checker assignments.');
+  return data;
 }
 
 function nonempty(value) {
@@ -141,7 +146,7 @@ function writingTask(base, queue, node, source, paths, result) {
 function pendingTasks(base) {
   const pending = new Set();
   for (const pr of pages(base + '/pulls')) {
-    const branch = pr.head.ref.match(/^proofatlas\/([a-z]+\/[0-9a-f-]+)-\d+$/i);
+    const branch = pr.head.ref.match(/^proofatlas\/([a-z]+\/[0-9a-f-]{36})-[\w.-]+$/i);
     if (branch) pending.add(branch[1]);
   }
   return pending;
@@ -178,7 +183,35 @@ function reviewBoard(session, selected) {
   return { available };
 }
 
-async function readBoard({ base, repo }, queue, selected) {
+function approved(check) {
+  return check?.statement?.decision === 'approve' && check.proof?.decision === 'approve';
+}
+
+function checkerTask({ node, queue, source, paths, check, result, user, selected }) {
+  const part = queue === 'checkstatement' ? 'statement' : 'proof';
+  const target = check[part + 'Target'];
+  if (check[part] || !/^[0-9a-f]{64}$/.test(target || '')) return;
+  if (!Number.isSafeInteger(user.id) || !Array.isArray(check.blocked)
+      || check.blocked.some(id => !Number.isSafeInteger(id) || id === user.id)) {
+    requireThat(!selected, 'This GitHub account is ineligible for an independent check of this node.');
+    return;
+  }
+  const file = 'checks/' + node.id + '.' + part + '.json';
+  const task = {
+    file, fileSha: paths.get(file),
+    template: { target, decision: '', note: '' },
+    guidance: 'Review the statement for precise hypotheses, quantifiers and a meaningful conclusion.',
+  };
+  if (part === 'proof') {
+    if (check.statement?.decision !== 'approve' || !verifiedHash(node, source, paths, result)) return;
+    task.source = source;
+    task.guidance = 'Compare the verified source with the approved statement. Check every assumption and the exact conclusion.';
+  }
+  task.guidance += ' Keep the exact target. Set decision to approve or revise and explain why in note, including any needed corrections. Submit only the assigned JSON file.';
+  return task;
+}
+
+async function readBoard({ base, repo, user }, queue, selected, type) {
   if (queue === 'mapreview') return reviewBoard({ base, repo }, selected);
   const sha = branchTip({ base, repo });
   const atlas = gh(['api', '--hostname', 'github.com', base + '/contents/atlas.json?ref=' + sha,
@@ -205,12 +238,13 @@ async function readBoard({ base, repo }, queue, selected) {
   }
   const verified = new Map();
   const eligible = new Set();
-  let results;
+  const report = queue !== 'creator' && atlas.nodes.some(node => node.kind !== 'definition')
+    ? await verificationReport(repo, sha) : undefined;
   if (queue === 'mapmaker' && candidates.length) {
     for (const node of atlas.nodes) {
       if (node.kind === 'definition' || !hasProof(node.id)) continue;
-      results ??= await verifiedResults(repo);
-      const hash = verifiedHash(node, fileFor(node), paths, results[node.id]);
+      if (!approved(report.checks[node.id])) continue;
+      const hash = verifiedHash(node, fileFor(node), paths, report.results[node.id]);
       if (!hash) continue;
       verified.set(node.id, hash);
       const groups = node.problemIds?.length ? node.problemIds : [candidates[0].id];
@@ -234,20 +268,29 @@ async function readBoard({ base, repo }, queue, selected) {
     }
 
     const node = item;
-    if (node.kind === 'definition') continue;
+    const taskType = node.taskType ?? 'standard';
+    if (node.kind === 'definition' || (type && taskType !== type)) continue;
+    const check = report.checks[node.id];
+    if (!check) continue;
     const source = fileFor(node);
+    const result = report.results[node.id];
     let details;
-    if (queue === 'prove') {
-      if (!node.statement.trim() || hasProof(node.id) || !node.dependencies.every(ready)) continue;
-      details = { file: source };
-    } else {
-      if (!hasProof(node.id)) continue;
-      results ??= await verifiedResults(repo);
-      details = writingTask(base, queue, node, source, paths, results[node.id]);
-      if (!details) continue;
+    if (queue === 'checkstatement' || queue === 'checkproof') {
+      details = checkerTask({ node, queue, source, paths, check, result, user, selected });
+    } else if (queue === 'prove') {
+      const ownerProposal = check.proposerId === user.id && user.id === repo.owner.id && !check.statement;
+      if (!ownerProposal && check.statement?.decision !== 'approve') continue;
+      if (!node.statement.trim() || !node.dependencies.every(ready)) continue;
+      if (hasProof(node.id) && check.proof?.decision !== 'revise' && result?.status !== 'failed') continue;
+      details = { file: source, fileSha: paths.get(source), target: check.statementTarget };
+      if (check.proof?.decision === 'revise') details.corrections = check.proof.note;
+      if (result?.status === 'failed') details.diagnostics = result.message;
+    } else if (approved(check) && hasProof(node.id)) {
+      details = writingTask(base, queue, node, source, paths, result);
     }
+    if (!details) continue;
     const fingerprint = sha256(JSON.stringify([queue, node, details]));
-    tasks.set(key, { key, queue, node, fingerprint, ...details });
+    tasks.set(key, { key, queue, node, taskType, fingerprint, ...details });
   }
   const available = [...tasks.values()].filter(task => !leases.has(task.key) && !pending.has(task.key));
   return { sha, atlas, verified, tasks, leases, pending, available };
@@ -341,12 +384,13 @@ function validateAdditions(atlas, proposal, { problem, subproblem }) {
   }
   const statements = new Set(atlas.nodes.filter(node => node.problemIds?.includes(problemId))
     .map(node => node.statement.trim().replace(/\s+/g, ' ')));
-  const fields = ['id','title','categoryId','kind','engine','dependencies','problemIds','subproblemIds','statement','x','y','english'];
+  const fields = ['id','title','categoryId','kind','engine','taskType','dependencies','problemIds','subproblemIds','statement','x','y','english'];
   for (const node of additions) {
     requireThat(uuid.test(node.id) && !ids.has(node.id), 'Use a fresh UUID for each new node.');
     ids.add(node.id);
     requireThat(Object.keys(node).every(key => fields.includes(key)) && (node.english ?? '') === '',
       'Only add map fields. English drafts have their own queue.');
+    requireThat(taskTypes.includes(node.taskType), 'Each added node needs taskType computational, standard or research.');
     requireThat(['lemma', 'subproof'].includes(node.kind) && ['lean', 'endash'].includes(node.engine)
       && nonempty(node.title) && nonempty(node.statement) && categories.has(node.categoryId)
       && Number.isFinite(node.x) && Number.isFinite(node.y), 'Invalid new lemma or subproof.');
@@ -475,6 +519,13 @@ function validateMap({ atlas, verified }, proposal, task) {
 function checkedFile(task, board) {
   const path = task.file;
   const source = localFile(path);
+  if (task.queue === 'checkstatement' || task.queue === 'checkproof') {
+    const review = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(source));
+    requireThat(review?.target === task.template.target && Object.keys(review).length === 3
+      && ['approve', 'revise'].includes(review.decision) && nonempty(review.note),
+      'Use exactly the reserved target, decision approve or revise, and a nonempty explanatory note.');
+    return source;
+  }
   if (task.queue === 'mapmaker') {
     validateMap(board, JSON.parse(source.toString('utf8')), task);
     return source;
@@ -514,6 +565,9 @@ function destination({ repo, base, user }) {
 function submit(session, board, issue, task, existing, branch) {
   const { file: path, node, problem, subproblem } = task;
   const source = checkedFile(task, board);
+  if (task.queue === 'checkstatement' || task.queue === 'checkproof') {
+    requireThat(api('user').id === session.user.id, 'GitHub identity changed during the check.');
+  }
   const title = queues[task.queue].title + ': ';
   const target = subproblem || problem || node;
   requireThat(branchTip(session) === board.sha, 'Upstream changed during checking. Retry with the latest files.');
@@ -619,20 +673,26 @@ async function run() {
   const { values, positionals: [command, arg, ...extra] } = parseArgs({
     options: {
       model: { type: 'string' }, queue: { type: 'string', default: 'prove' }, decision: { type: 'string' },
+      type: { type: 'string' },
     },
     allowPositionals: true,
   });
   const commands = ['attach', 'tasks', 'next', 'check', 'submit', 'status', 'release', 'review'];
   requireThat(commands.includes(command) && !extra.length,
     'Usage: node scripts/agent.mjs attach | tasks | next [ID] --model MODEL | check N | submit N | status [N] | release N | review N --decision approve|reject');
-  requireThat(Object.hasOwn(queues, values.queue), 'Select --queue prove, english, librarian, mapreview, creator or mapmaker.');
+  requireThat(Object.hasOwn(queues, values.queue), 'Choose --queue from ' + Object.keys(queues).join(', ') + '.');
+  if (values.type !== undefined) {
+    requireThat(['tasks', 'next'].includes(command) && ['prove', 'checkstatement', 'checkproof'].includes(values.queue),
+      'Use --type with tasks or next for prove, checkstatement or checkproof.');
+    requireThat(taskTypes.includes(values.type), 'Use --type computational, standard or research.');
+  }
   const session = connect();
   const { repo, user, base } = session;
   if (command === 'attach') {
     return { repository: repo.full_name, login: user.login, canPush: repo.permissions?.push, issues: repo.has_issues };
   }
-  if (command === 'tasks') return (await readBoard(session, values.queue)).available;
-  if (command === 'next') return claim(session, await readBoard(session, values.queue, arg), arg, values.model);
+  if (command === 'tasks') return (await readBoard(session, values.queue, undefined, values.type)).available;
+  if (command === 'next') return claim(session, await readBoard(session, values.queue, arg, values.type), arg, values.model);
   if (command === 'status' && !arg) {
     return [...activeLeases(base).values()].filter(issue => issue.user.id === user.id).map(receipt);
   }

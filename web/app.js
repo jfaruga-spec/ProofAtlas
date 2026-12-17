@@ -4,7 +4,7 @@ import { icon, orbit } from './art.js'
 import { translateLean, translateEndash } from './english.js'
 import { arrange } from './layout.js'
 import { draw, fit, locationFor, problemHue } from './graph.js'
-import { snapshots, publish, changes, sourcePath, reservations, reviewTask } from './github.js'
+import { snapshots, publish, changes, sourcePath, reservations, reviewTask, connectAccount, needsProposal, immediateProof } from './github.js'
 
 const $ = selector => document.querySelector(selector)
 const $$ = selector => [...document.querySelectorAll(selector)]
@@ -17,7 +17,37 @@ const button = (id,label,style='') => `<button type="button" class="${style}" id
 const modal = $('#modal')
 const titles = {map:'Proof map',problems:'Problems',repository:'Repository',library:'Library',tasks:'Tasks'}
 const kinds = ['theorem','lemma','subproof','proposition','definition']
-const statusOf = id => state.sources[id] ? state.results[id]?.status || 'pending' : 'open'
+const taskTypes = {
+  computational:'Solve by calculation or a decision procedure.',
+  standard:'Use established results and familiar proof techniques.',
+  research:'Tackle a difficult proof that may need new ideas.'
+}
+function proofType(node) {
+  if (!kinds.includes(node.kind) || node.kind === 'definition') return ''
+  return Object.hasOwn(taskTypes,node.taskType) ? node.taskType : 'standard'
+}
+const taskTypeOptions = (selected,allowAll=false) => (allowAll ? option('','All types',selected) : '') +
+  Object.keys(taskTypes).map(type=>option(type,cap(type),selected)).join('')
+const typeBadge = type => type ? `<span class="proof-type" data-type="${type}" title="${taskTypes[type]}">${cap(type)}</span>` : ''
+const checkerLanes = ['checkstatement','checkproof']
+const typedLane = lane => lane==='prove' || checkerLanes.includes(lane)
+const selectedType = () => view === 'tasks' && typedLane(queue) ? $('#taskTypeFilter').value : ''
+const approved = decision => decision?.decision==='approve'
+const formalStatus = id => state.sources[id] ? state.results[id]?.status || 'pending' : 'open'
+function statusOf(id) {
+  const check = state.checks[id]
+  if (check?.statement?.decision==='revise' || check?.proof?.decision==='revise') return 'failed'
+  const formal = formalStatus(id)
+  if (formal!=='verified') return formal
+  return approved(check?.statement) && approved(check?.proof) ? 'verified' : 'pending'
+}
+const cannotCheck = n => !!account && state.checks[n.id]?.blocked?.includes(account.id)
+function checkLane(n) {
+  const r = state.checks[n.id]
+  if (n.kind==='definition') return
+  if (!r?.statement) return 'checkstatement'
+  if (approved(r.statement) && r.proofTarget && !r.proof && formalStatus(n.id)==='verified') return 'checkproof'
+}
 const draftKey = 'proofatlas-v1'
 let toastTimer
 let view
@@ -36,18 +66,23 @@ const localTask = () => ({kind:'revision',title:'Map edits on this device',id:'l
   statement:localEdits().join(' · ') || 'Unsubmitted changes',dependencies:[],problemIds:[]})
 function queues() {
   const drafts = books().filter(n => !state.reviews[n.id])
-  return taskQueues(state.atlas,statusOf,ready,needsEnglish,drafts,
+  const tasks = taskQueues(state.atlas,statusOf,ready,needsEnglish,drafts,
     $('#draftBar').hidden ? reviews : [localTask(),...reviews])
+  for (const lane of checkerLanes) tasks[lane] = state.atlas.nodes.filter(n=>checkLane(n)===lane && !cannotCheck(n))
+  return tasks
 }
-const roleNames = {contributor:'Contributor',librarian:'Librarian',creator:'Creator',mapmaker:'Map Maker'}
-const roleFor = lane => ['prove','english'].includes(lane) ? 'contributor' : lane==='mapreview'?'librarian':lane
+const roleNames = {contributor:'Contributor',checker:'Checker',librarian:'Librarian',creator:'Creator',mapmaker:'Map Maker'}
+const roleFor = lane => checkerLanes.includes(lane)?'checker':['prove','english'].includes(lane) ? 'contributor' : lane==='mapreview'?'librarian':lane
+const roleLanes = {contributor:['prove','english'],checker:checkerLanes,librarian:['librarian','mapreview']}
 const roles = {
+  checkstatement:{title:'Checker',tab:'Check statements',action:'Check the hypotheses, quantifiers and conclusion. Approve a precise statement or request a revision with a corrected formulation.'},
+  checkproof:{title:'Checker',tab:'Check proofs',action:'Compare the formally verified proof with the approved statement and check every assumption. Approve it for Map Maker or request specific corrections.'},
   mapreview: {title:'Librarian',tab:'Map reviews',action:'Inspect every changed file and the proposed layout at the reserved revision. Report a recommendation to an independent maintainer with write access.'},
   mapmaker: {title:'Map Maker',tab:'Organize map',action:'Arrange accepted proofs, connect related problems through shared verified lemmas and check the dependency graph. Submit only the updated atlas.json for review.'},
   prove: {title:'Prover',tab:'Prove',action:'Prove the assigned statement using its selected verifier.'},
   english: {title:'Writer',tab:'Write in English',action:'Write a faithful English proof from the verified source.'},
   librarian: {title:'Librarian',tab:'Review English',action:'Compare the draft to the verified formal source, correct it and assign a library category. Submit a review file.'},
-  creator: {title:'Creator',tab:'Explore paths',action:'Study one existing problem, propose a new proof path and add connected, unproved lemmas to atlas.json in a pull request. Preserve existing nodes.'}
+  creator: {title:'Creator',tab:'Explore paths',action:'Study one existing problem, propose a new proof path, choose computational, standard or research as taskType for each new node and add connected, unproved lemmas to atlas.json in a pull request. Preserve existing nodes.'}
 }
 function normalize(data) {
   data.atlas.problems ??= []
@@ -56,6 +91,7 @@ function normalize(data) {
     n.problemIds ??= []
     n.subproblemIds ??= []
   }
+  data.checks ??= {}
   data.reviews ??= {}
   data.draftHashes ??= {}
   data.trackedTexts ??= []
@@ -78,11 +114,82 @@ let latest
 let original
 let state
 let repoURL
-let pendingCommit = getPreference('awaiting')
+let pendingCommit = null
 let db
 let edited = false
 
+let account = null
+let credential = ''
+const accountKey = () => latest.repo+'/'+account.id
+function accountLabel() {
+  const button = $('#account')
+  button.title = account?'@'+account.login+' · '+(account.admin?'Admin':'Member'):'Connect GitHub'
+  button.setAttribute('aria-label',button.title)
+  button.innerHTML = icon('github')+'<span>'+esc(account?(account.admin?'Admin':'@'+account.login):'Sign in')+'</span>'
+}
+
+function profile() {
+  if (!account) return signIn()
+  const records = Object.values(latest.checks)
+  const id = account.id
+  show('@'+account.login,`
+    <p><strong>${account.admin?'Admin':'Member'}</strong> · GitHub ID ${id}</p>
+    <p>${account.admin?'Your own completed proofs skip the Checker queue. Lean 4 or Endash still verifies each source.':'Take a task or connect your agent using the same GitHub account.'}</p>
+    <p class="note">${records.filter(r=>r.proposerId===id).length} proposals · ${records.filter(r=>r.solver?.id===id).length} proofs · ${records.filter(r=>[r.statement,r.proof].some(v=>v?.id===id && !v.admin)).length} nodes reviewed</p>
+    <p class="note">Drafts are saved separately on this device. Your access token is cleared when you sign out or reload this page.</p>
+    <a target="_blank" rel="noopener" href="https://github.com/${encodeURIComponent(account.login)}">View GitHub profile ↗</a>`,
+    button('signOut','Sign out','plain left')+button('openGitHub','Repository','dark'))
+  $('#openGitHub').onclick = github
+  $('#signOut').onclick = () => {
+    db?.close()
+    db = account = pendingCommit = null
+    credential = ''
+    edited = false
+    original = latest
+    state = clone(latest)
+    $('#draftBar').hidden = $('#github b').hidden = $('#storageNote').hidden = true
+    accountLabel()
+    route()
+    toast('Signed out.')
+  }
+}
+
+function signIn() {
+  if (account) return profile()
+  show('Connect GitHub',`
+    <p>Your GitHub profile is your ProofAtlas account. Connect to edit the map, submit proofs or take a task.</p>
+    <label>GitHub access token<input type="password" id="access" autocomplete="off" spellcheck="false" autofocus placeholder="Fine-grained GitHub token"></label>
+    <p class="note">Create a <a target="_blank" rel="noreferrer" href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a>. Public read access is enough to sign in. To publish from this page, repository writers need Contents and Pull requests read and write access for ProofAtlas.</p>
+    <p class="note">Sent directly to GitHub. Kept in memory until you sign out or reload. Never enter your GitHub password.</p>
+    <p class="error" id="error" hidden></p>`,button('connect',icon('github')+'Connect GitHub','dark'))
+  $('#access').onkeydown = event => { if (event.key==='Enter') $('#connect').click() }
+  const input = $('#access')
+  modal.addEventListener('close',()=>{input.value=''}, {once:true})
+  $('#connect').onclick = async event => {
+    const control = event.currentTarget
+    const token = $('#access').value.trim()
+    $('#access').value = ''
+    control.disabled = true
+    try {
+      const confirmed = await connectAccount(latest.repo,token)
+      if (!modal.open || !control.isConnected) return
+      account = confirmed
+      credential = token
+      pendingCommit = getPreference('awaiting/'+accountKey())
+      accountLabel()
+      modal.close()
+      await restoreDraft()
+      if (account!==confirmed) return
+      render()
+      toast('Signed in as @'+confirmed.login+' · '+(confirmed.admin?'Admin':'Member'))
+    } catch (error) {
+      if (control.isConnected) fail(error.message)
+    } finally { control.disabled = false }
+  }
+}
+
 function openDrafts() {
+  const key = accountKey()
   return new Promise((resolve,reject) => {
     const request = indexedDB.open(draftKey,1)
     request.onupgradeneeded = () => request.result.createObjectStore('local')
@@ -91,7 +198,7 @@ function openDrafts() {
     request.onsuccess = () => {
       const connection = request.result
       try {
-        const read = connection.transaction('local').objectStore('local').get(latest.repo)
+        const read = connection.transaction('local').objectStore('local').get(key)
         read.onsuccess = () => resolve({connection, saved:read.result})
         read.onerror = () => reject(read.error)
       } catch (error) { reject(error) }
@@ -116,8 +223,8 @@ function save() {
   try {
     const tx = db.transaction('local','readwrite')
     const store = tx.objectStore('local')
-    if (dirty || pendingCommit) store.put({state,original,pendingCommit},latest.repo)
-    else store.delete(latest.repo)
+    if (dirty || pendingCommit) store.put({state,original,pendingCommit},accountKey())
+    else store.delete(accountKey())
     tx.onabort = storageWarning
   } catch { storageWarning() }
 }
@@ -128,12 +235,14 @@ function storageWarning() {
 }
 
 async function restoreDraft() {
+  const identity = account
   let timer
   try {
     const timeout = new Promise((_,reject) => {
       timer = setTimeout(()=>reject(new Error('Draft storage timed out')),2400)
     })
     const {connection,saved} = await Promise.race([openDrafts(),timeout])
+    if (identity!==account) { connection.close(); return }
     if (saved && (edited || modal.open && $('#save, #saveProblem, #publish'))) {
       connection.close()
       storageWarning()
@@ -155,7 +264,7 @@ async function restoreDraft() {
       if (view === 'map') fit()
     } else {
       pendingCommit = null
-      setPreference('awaiting',null)
+      setPreference('awaiting/'+accountKey(),null)
       if (saved || edited) save()
     }
   } catch { storageWarning() }
@@ -173,8 +282,14 @@ const childNodes = sub => state.atlas.nodes.filter(n=>n.subproblemIds.includes(s
 const isPublished = n => n.kind === 'revision' ? n.id !== 'local'
   : ['problem','subproblem'].includes(n.kind)
   ? original.atlas[n.kind+'s'].some(p => p.id === n.id && p.name === n.title) && !pendingCommit
-  : original.atlas.nodes.some(old => old.id === n.id && old.statement === n.statement && old.engine === n.engine && old.kind === n.kind && old.dependencies.join() === n.dependencies.join()) && original.sources[n.id] === state.sources[n.id] && original.english[n.id] === state.english[n.id] && !pendingCommit
-const ready = n => n.kind !== 'definition' && !state.sources[n.id] && n.dependencies.every(id => node(id)?.kind === 'definition' || state.sources[id])
+  : original.atlas.nodes.some(old => old.id === n.id && old.title===n.title && old.statement === n.statement && old.engine === n.engine && old.kind === n.kind && proofType(old) === proofType(n) && old.dependencies.join() === n.dependencies.join()) && original.sources[n.id] === state.sources[n.id] && original.english[n.id] === state.english[n.id] && !pendingCommit
+function ready(n) {
+  const check = state.checks[n.id]
+  const ownProposal = account?.admin && check?.proposerId===account.id && !check.statement
+  return n.kind!=='definition' && (approved(check?.statement) || ownProposal) &&
+    (!state.sources[n.id] || formalStatus(n.id)==='failed' || check?.proof?.decision==='revise') &&
+    n.dependencies.every(id=>node(id)?.kind==='definition' || state.sources[id])
+}
 const needsEnglish = n => statusOf(n.id) === 'verified' && !state.english[n.id]
 const books = () => state.atlas.nodes.filter(n => statusOf(n.id) === 'verified' && state.english[n.id])
 const mark = n => n.kind === 'definition' ? 'Reference' : `<span class="status ${statusOf(n.id)}">${cap(statusOf(n.id))}</span>`
@@ -239,6 +354,7 @@ function setEditLabel(control) {
   control.setAttribute('aria-pressed',String(editing))
   control.title = editing?'Finish arranging this draft':'Unlock circles and proof nodes'
   control.onclick = () => {
+    if (!account) return signIn()
     editing = !editing
     render()
   }
@@ -248,7 +364,7 @@ function scopeTasks() {
   const panel = $('#scopeTasks')
   const rows = []
   const tasks = queues()
-  for (const lane of ['prove','english','librarian','creator','mapmaker']) {
+  for (const lane of ['prove','english',...checkerLanes,'librarian','creator','mapmaker']) {
     for (const task of tasks[lane]) {
       if (!(view==='problem'?task.problemIds:task.subproblemIds).includes(scopeId)) continue
       if (active.has(lane+'/'+task.id)) continue
@@ -257,12 +373,12 @@ function scopeTasks() {
   }
   panel.innerHTML = `<div class="scope-head"><h2>Available tasks</h2><small>${rows.filter(r=>r.available).length}</small></div>
     ${rows.map(({task,lane,available},i)=>`<button class="scope-row" data-task="${i}">
-      <span><small>${roles[lane].tab} · ${roleNames[roleFor(lane)]}</small>${esc(task.title)}</span>
+      <span><small>${roles[lane].tab} · ${roleNames[roleFor(lane)]}</small>${esc(task.title)} ${typeBadge(proofType(task))}</span>
       <span class="take">${available?'Take task':'Local draft'}</span></button>`).join('') || '<p class="scope-note">No available tasks in this section.</p>'}
     ${rows.some(r=>!r.available)?'<p class="scope-note">Draft tasks become available after the map is approved and published.</p>':''}`
   for (const el of panel.querySelectorAll('[data-task]')) {
     const {task,lane} = rows[el.dataset.task]
-    el.onclick = () => ['problem','subproblem'].includes(task.kind)?problemTask(task,lane):detail(node(task.id))
+    el.onclick = () => ['problem','subproblem'].includes(task.kind)?problemTask(task,lane):detail(node(task.id),lane)
   }
 }
 
@@ -369,6 +485,7 @@ function renderEntries(group) {
 }
 
 function entryEditor(group,entry) {
+  if (!account) return signIn()
   show(entry?'Edit entry':'Add entry',`
     <label>Type<select id="entryKind">${['note','data','article'].map(k=>option(k,cap(k),entry?.kind)).join('')}</select></label>
     <label>Title<input id="entryTitle" autofocus value="${esc(entry?.title)}"></label>
@@ -394,6 +511,7 @@ function entryEditor(group,entry) {
   }
 }
 function subproblemEditor(parent,existing) {
+  if (!account) return signIn()
   const members = problemNodes(parent)
   show(existing?'Edit subcircle':'Add subcircle',`
     <p class="note">Inside ${esc(parent.name)}</p>
@@ -476,11 +594,13 @@ function render() {
   unmount = null
   if (scoped()) return renderScope()
   $('#editMap').hidden = view !== 'map'
+  $('#taskTypeLabel').hidden = view !== 'tasks' || !typedLane(queue)
   if (view === 'problems') return renderProblems()
   setEditLabel($('#editMap'))
   const {nodes,problems} = state.atlas
   const filter = $('#category').value
   const problemFilter = $('#problemFilter').value
+  const taskType = selectedType()
   const status = $('#status').value
   const search = $('#query').value.toLowerCase().trim()
   const tasks = queues()
@@ -497,7 +617,8 @@ function render() {
   const list = candidates.filter(n =>
     (!filter || heading(n) === filter) && (!status || statusOf(n.id) === status)
     && (!problemFilter || n.problemIds.includes(problemFilter))
-    && [n.title,n.kind,n.statement,heading(n),...memberships(n),state.english[n.id],state.reviews[n.id]?.english].join(' ').toLowerCase().includes(search))
+    && (!taskType || proofType(n) === taskType)
+    && [n.title,n.kind,n.statement,proofType(n),heading(n),...memberships(n),state.english[n.id],state.reviews[n.id]?.english].join(' ').toLowerCase().includes(search))
   const regions = problems.map((p,i) => ({...p,hue:problemHue(i)})).filter(p =>
     (!problemFilter || p.id === problemFilter) && ((!search && !filter && !status)
     || list.some(n => n.problemIds.includes(p.id)) || (search && p.name.toLowerCase().includes(search))))
@@ -506,10 +627,10 @@ function render() {
     map:[count(nodes.length,'node'),count(problems.length,'problem'),checked+' verified'],
     repository:[count(nodes.length,'entry','entries'),count(levels().length,'category','categories')],
     library:[count(books().length,'English proof'),drafts.length+' awaiting review'],
-    tasks:[open.length+' to prove',english.length+' to write in English', (drafts.length+tasks.mapreview.length)+' to review']
+    tasks:[open.length+' to prove',english.length+' to write in English', (drafts.length+tasks.mapreview.length+tasks.checkstatement.length+tasks.checkproof.length)+' to review']
   }
   $('#stats').innerHTML = stats[view].map(s => '<span>'+s+'</span>').join('')
-  const filterCount = [filter,status,problemFilter].filter(Boolean).length
+  const filterCount = [filter,status,problemFilter,taskType].filter(Boolean).length
   $('#filters span').textContent = 'Filters' + (filterCount ? ' · '+filterCount : '')
   const listing = $('#listing')
   const empty = $('#empty')
@@ -522,17 +643,22 @@ function render() {
     if (view === 'tasks') {
       const selectedRole = roleFor(queue)
       const tabs = Object.entries(roleNames).map(([id,title]) => {
-        const size = id === 'contributor' ? open.length+english.length : id==='librarian' ? drafts.length+tasks.mapreview.length : tasks[id].length
+        const size = (roleLanes[id] || [id]).reduce((total,lane)=>total+tasks[lane].length,0)
         return button(id,title+' · '+size,selectedRole===id?'active':'')
       }).join('')
       listing.innerHTML = '<div class="tabs">'+tabs+'</div>'
-      if (['contributor','librarian'].includes(selectedRole)) {
-        const lanes = selectedRole==='contributor'?['prove','english']:['librarian','mapreview']
+      if (roleLanes[selectedRole]) {
+        const lanes = roleLanes[selectedRole]
         listing.insertAdjacentHTML('beforeend','<div class="tabs sub">'+
           lanes.map(id=>button(id,roles[id].tab+' · '+tasks[id].length,id===queue?'active':'')).join('')+'</div>')
       }
       for (const el of listing.querySelectorAll('button')) {
-        el.onclick = () => { queue = el.id === 'contributor' ? 'prove' : el.id; clearFilters() }
+        el.onclick = () => { queue = roleLanes[el.id]?.[0] || el.id; clearFilters() }
+      }
+      if (selectedRole==='checker') {
+        const excluded = nodes.filter(n=>checkLane(n)===queue && cannotCheck(n)).length
+        const intro = queue==='checkstatement'?'1 · Check each proposed statement before it opens for proof.':'2 · Review the verified source before releasing it to Map Maker.'
+        listing.insertAdjacentHTML('beforeend','<p class="check-help">'+intro+' Proposers and solvers cannot approve their own work.'+(excluded?' Hidden for this account · '+excluded:'')+'</p>')
       }
       const actions = document.createElement('div')
       actions.className = 'task-actions'
@@ -560,8 +686,9 @@ function render() {
         const deps = n.dependencies.map(id => node(id)?.title).join(', ')
         const label = view === 'library' ? (state.reviews[n.id] ? 'Reviewed' : 'Awaiting review') : taskStatus
         const tags = !creating ? memberships(n).map(name=>'<span class="problem-tag">'+esc(name)+'</span>').join('') : ''
-        row.innerHTML = `<span>${esc(n.title)}<small>${esc(n.statement)}${deps && view === 'repository' ? '<br>Uses ' + esc(deps):''}</small>${tags}</span><small class="type">${cap(n.kind)}</small><small class="language">${creating?'':engineName(n.engine)}</small>${view !== 'repository' ? '<small>'+label+'</small>' : mark(n)}`
-        row.onclick = () => creating ? problemTask(n) : detail(n)
+        const proofLabel = view === 'tasks' ? typeBadge(proofType(n)) : ''
+        row.innerHTML = `<span>${esc(n.title)}<small>${esc(n.statement)}${deps && view === 'repository' ? '<br>Uses ' + esc(deps):''}</small>${proofLabel}${tags}</span><small class="type">${cap(n.kind)}</small><small class="language">${creating?'':engineName(n.engine)}</small>${view !== 'repository' ? '<small>'+label+'</small>' : mark(n)}`
+        row.onclick = () => creating ? problemTask(n) : detail(n,view==='tasks'?queue:null)
         section.append(row)
       }
       listing.append(section)
@@ -572,14 +699,16 @@ function render() {
       map:['Start your proof map','Add your first theorem, lemma or subproof to begin mapping connections.'],
       repository:['Your repository is empty','Nodes on the map appear here, grouped by category.'],
       library:['No English proofs yet','Verified proofs appear here once an editor has written the argument in English.'],
-      tasks:queue==='mapreview' ? (tasksError ? ['Map reviews unavailable','Check open pull requests on GitHub.'] : [refreshing ? 'Checking GitHub…' : 'No map edits waiting','Submitted changes to any map will appear here.']) :
+      tasks:queue==='checkstatement'?['No statements to check','New proposals by other contributors appear here after merging.']:
+        queue==='checkproof'?['No proofs to check','Lean 4 or Endash must verify the source before this review opens.']:
+        queue==='mapreview' ? (tasksError ? ['Map reviews unavailable','Check open pull requests on GitHub.'] : [refreshing ? 'Checking GitHub…' : 'No map edits waiting','Submitted changes to any map will appear here.']) :
         queue==='mapmaker' ? ['No verified proofs to arrange','Map Maker tasks open when a problem and a verified proof are available.'] :
         queue==='creator' ? ['No problems to explore','Create a problem on the map before inviting a Creator.'] :
         queue==='librarian' ? ['No drafts awaiting review','A Librarian checks each English draft against its verified source and assigns a category.'] :
-        queue==='prove' ? ['No tasks to prove','A task opens when a node has a statement and its prerequisites are ready.'] :
+        queue==='prove' ? ['No tasks to prove','A task opens after statement approval when its prerequisites are ready.'] :
         ['No proofs awaiting an editor','Verified Lean 4 and Endash proofs open a separate English writing task.']
     }
-    const filtered = search || filter || status || problemFilter
+    const filtered = search || filter || status || problemFilter || taskType
     const [title,sub] = filtered ? ['No matches','Try another search or clear the filters.'] : sections[view]
     const art = !filtered && view === 'map' ? orbit() : '<div class="empty-icon">'+icon(filtered?'search':view === 'library'?'book':view==='tasks'?'tasks':'repo')+'</div>'
     const action = filtered ? button('reset','Clear filters') : ['map','repository'].includes(view) ? button('first',icon('plus')+'Add first node') : button('back','View proof map')
@@ -591,6 +720,7 @@ function render() {
 }
 
 function clearFilters() {
+  $('#taskTypeFilter').value = ''
   $('#problemFilter').value = $('#category').value = $('#query').value = $('#status').value = ''
   toggleFilters(false)
   render()
@@ -663,6 +793,7 @@ function manage() {
 }
 
 function problemEditor(p) {
+  if (!account) return signIn()
   const {nodes,problems} = state.atlas
   const members = nodes.map(n => `<label class="check"><input type="checkbox" value="${n.id}" ${p && n.problemIds.includes(p.id) ? 'checked':''}>${esc(n.title)} · ${cap(n.kind)}</label>`).join('')
   show(p ? 'Edit problem':'Add problem',`
@@ -758,6 +889,7 @@ function problemTask(n,lane=queue) {
 }
 
 function edit(existing,dependency,problemId,subproblemId) {
+  if (!account) return signIn()
   const n = existing || {title:'',kind:dependency?'subproof':'theorem',statement:'',engine:$('#engine').value,
     dependencies:dependency?[dependency.id]:[],categoryId:dependency?.categoryId || levels().find(c=>c.name === $('#category').value)?.id,
     subproblemIds:dependency?.subproblemIds || [subproblemId].filter(Boolean),
@@ -775,7 +907,10 @@ function edit(existing,dependency,problemId,subproblemId) {
     <div id="subSelect" hidden><h3>Subproblems</h3><div class="members sub-members">${children.map(p=>`<label class="check"><input type="checkbox" value="${p.id}" data-parent="${p.problemId}" ${n.subproblemIds.includes(p.id)?'checked':''}>${esc(p.name)} · ${esc(problem(p.problemId).name)}</label>`).join('')}</div></div>
     <label>Statement<textarea id="statement" rows="3" placeholder="State the claim and its hypotheses.">${esc(n.statement)}</textarea></label>
     ${linkable.length ? `<details ${n.dependencies.length?'open':''}><summary>Depends on · ${n.dependencies.length}</summary><div class="deps">${linkable.map(item=>`<label class="check"><input type="checkbox" value="${esc(item.id)}" ${n.dependencies.includes(item.id)?'checked':''}>${esc(item.title)} · ${esc(category(item.categoryId))}</label>`).join('')}</div></details>`:''}
-    <div id="formal"><label>Verifier<select id="proofEngine">${option('lean','Lean 4',n.engine)}${option('endash','Endash',n.engine)}</select></label>
+    <div id="formal"><div class="two">
+    <label>Verifier<select id="proofEngine">${option('lean','Lean 4',n.engine)}${option('endash','Endash',n.engine)}</select></label>
+    <label>Task type<select id="taskType" aria-describedby="taskTypeHint">${taskTypeOptions(proofType(n) || 'standard')}</select></label></div>
+    <p class="note" id="taskTypeHint"></p>
     <p class="note" style="margin:10px 0">Leave the source blank to open a task. GitHub Actions checks a submitted proof after publication.</p>
     <label>Proof source (optional)<textarea class="code" spellcheck="false" rows="5" id="code" placeholder="Enter a named, top-level theorem.">${esc(state.sources[n.id])}</textarea></label></div>
     <p class="error" id="error" hidden></p>`,
@@ -792,6 +927,8 @@ function edit(existing,dependency,problemId,subproblemId) {
   $('#group').onchange()
   $('#kind').onchange = () => $('#formal').hidden = $('#kind').value === 'definition'
   $('#kind').onchange()
+  $('#taskType').onchange = () => $('#taskTypeHint').textContent = taskTypes[$('#taskType').value]
+  $('#taskType').onchange()
   $('#cancel').onclick = () => modal.close()
   if (existing) $('#delete').onclick = () => remove(n)
   $('#save').onclick = () => {
@@ -826,7 +963,18 @@ function edit(existing,dependency,problemId,subproblemId) {
       if (childrenOf(p).some(c=>n.subproblemIds.includes(c.id)!==subproblemIds.includes(c.id))) delete p.positions[n.id]
     }
     const record = existing || {id:crypto.randomUUID(),...(problemIds.length ? {} : locationFor(state.atlas.nodes,state.atlas.problems))}
+    const claimChanged = record.title!==title || record.statement!==statement || record.kind!==kind || record.engine!==engine ||
+      proofType(record)!==$('#taskType').value || record.dependencies?.join()!==deps.join()
+    if (claimChanged) delete state.checks[record.id]
+    else if (changed && state.checks[record.id]) {
+      const check = state.checks[record.id]
+      delete check.proof
+      delete check.proofTarget
+      if (check.statement?.admin) delete check.statement
+    }
     Object.assign(record,{title,statement,kind,engine,categoryId,problemIds,subproblemIds,dependencies:deps})
+    if (kind === 'definition') delete record.taskType
+    else record.taskType = $('#taskType').value
     if (!existing) state.atlas.nodes.push(record)
     if (changed) {
       delete state.results[record.id]
@@ -872,7 +1020,11 @@ function remove(n) {
   $('#cancel').onclick = () => edit(n)
   $('#remove').onclick = () => {
     state.atlas.nodes = state.atlas.nodes.filter(item => item.id!==n.id)
-    for (const item of state.atlas.nodes) item.dependencies = item.dependencies.filter(id => id!==n.id)
+    for (const item of state.atlas.nodes) {
+      if (item.dependencies.includes(n.id)) delete state.checks[item.id]
+      item.dependencies = item.dependencies.filter(id => id!==n.id)
+    }
+    delete state.checks[n.id]
     for (const group of [state.sources,state.results,state.english,state.reviews,state.draftHashes]) delete group[n.id]
     cleanup()
     modal.close()
@@ -880,22 +1032,37 @@ function remove(n) {
   }
 }
 
-function detail(n) {
+function reviewProgress(n) {
+  if (n.kind==='definition') return ''
+  const record = state.checks[n.id]
+  function step(label,value,waiting) {
+    const status = value?.admin?'Admin exemption':approved(value)?'Approved':value?'Revision requested':waiting
+    return '<div><strong>'+label+'</strong> · '+status+(value?' by @'+esc(value.login):'')+
+      (value && !value.admin?'<p>'+esc(value.note)+'</p>':'')+'</div>'
+  }
+  return '<section class="review-progress">'+step('1. Statement',record?.statement,record?.statementTarget?'Awaiting Checker':'Awaiting publication')+
+    step('2. Proof',record?.proof,record?.proofTarget?'Awaiting Checker':!approved(record?.statement)?'Awaiting statement approval':'Awaiting verified proof')+
+    (cannotCheck(n)?'<p>You contributed to this task. A different account must review it.</p>':'')+'</section>'
+}
+
+function detail(n,selected) {
   const {id} = n
   const source = state.sources[id]
   const review = state.reviews[id]
   const prose = review?.english || state.english[id]
   const checked = statusOf(id) === 'verified'
   const result = state.results[id]
-  const canClaim = (ready(n) || needsEnglish(n) || (checked && prose && !review)) && isPublished(n)
-  const task = needsEnglish(n) ? 'english' : prose ? 'librarian' : 'prove'
+  const checking = cannotCheck(n)?null:checkLane(n)
+  const task = selected===checking && checking ? checking : ready(n)?'prove':checking || (needsEnglish(n)?'english':checked && prose && !review?'librarian':null)
+  const canClaim = !!task && isPublished(n)
   const reservation = active.get(task+'/'+id)
   const references = (ids,heading) => !ids.length ? '' : '<div><h3>'+heading+'</h3><div class="tabs">'+ids.map(key =>
     '<button data-jump="'+esc(key)+'">'+esc(node(key).title)+'</button>').join('')+'</div></div>'
   show(n.title,`
-    <div><p class="note">${esc(category(n.categoryId))} · ${cap(n.kind)} · ${engineName(n.engine)}</p>${mark(n)}</div>
+    <div><p class="note">${esc(category(n.categoryId))} · ${cap(n.kind)} · ${engineName(n.engine)}</p>${typeBadge(proofType(n))}${mark(n)}</div>
     ${n.problemIds.length?'<div>'+memberships(n).map(name=>'<span class="problem-tag">'+esc(name)+'</span>').join('')+'</div>':''}
     <div class="reading">${esc(n.statement)}</div>
+    ${reviewProgress(n)}
     ${references(n.dependencies,'Depends on')}
     ${references(state.atlas.nodes.filter(other => other.dependencies.includes(id)).map(other=>other.id),'Used by')}
     ${prose && checked ? '<div><h3>English proof</h3><small>'+(review?'Reviewed · '+esc(review.category):'Awaiting librarian review')+'</small></div><article class="reading">'+esc(prose)+'</article>':''}
@@ -905,7 +1072,7 @@ function detail(n) {
     ${checked ? button('translate',prose?'Edit English proof':'Write in English','yellow'):''}
     ${canClaim && !reservation ? '<div class="two">'+button('take','Take task','dark')+button('claim',icon('agent')+'Invite an agent')+'</div>':''}
     ${reservation ? '<p class="notice">'+reservation+' · <a target="_blank" rel="noopener" href="'+repoURL+'/issues">Check progress on GitHub</a></p>':''}
-    ${!source && n.kind!=='definition' && !ready(n)?'<p class="notice">This task opens after its prerequisites have proof files.</p>':''}`,
+    ${!source && n.kind!=='definition' && approved(state.checks[id]?.statement) && !ready(n)?'<p class="notice">This task opens after its prerequisites have proof files.</p>':''}`,
     button('edit',icon('edit')+'Edit node','left')+button('dependent',icon('plus')+'Add dependent')+
     (view==='map'?'':button('locate','Show on map','dark')),true)
   $('#edit').onclick = () => edit(n)
@@ -925,12 +1092,16 @@ function detail(n) {
 }
 
 function reserve(n,task) {
-  const command = 'node scripts/agent.mjs next'+(n?' '+n.id:'')+' --queue '+task+' --model human'
+  if (!account) return signIn()
+  if (n && checkerLanes.includes(task) && cannotCheck(n)) return detail(n)
+  const type = typedLane(task) ? (n ? proofType(n) : selectedType()) : ''
+  const command = 'node scripts/agent.mjs next'+(n?' '+n.id:'')+' --queue '+task+' --model human'+(type?' --type '+type:'')
   show(roles[task].tab,`
-    <h3>${esc(n?.title || roleNames[roleFor(task)])}</h3>
+    <h3>${esc(n?.title || roleNames[roleFor(task)])} ${typeBadge(type)}</h3>
     <p>Run this command in an up-to-date <a target="_blank" rel="noopener" href="${repoURL}">ProofAtlas checkout</a> with Node.js and GitHub CLI signed in. It reserves ${n?'this task':'the next available task'} for two hours under your GitHub login. If there is no work, the command returns an empty result.</p>
     <textarea id="command" aria-label="Reservation command" class="code" rows="3" readonly>${esc(command)}</textarea>
     <p>${roles[task].action} Replace NUMBER with the reservation issue number.</p>
+    ${checkerLanes.includes(task)?'<p class="notice">Copy the returned template to the assigned file. Keep its exact target. Set decision to approve or revise, explain the reason in note and include any corrections. Submit only the decision file.</p>':''}
     <pre>node scripts/agent.mjs check NUMBER
 ${task==='mapreview'?'Review the diff, then have the maintainer choose one command:\nnode scripts/agent.mjs review NUMBER --decision approve\nnode scripts/agent.mjs review NUMBER --decision reject':'node scripts/agent.mjs submit NUMBER'}</pre>
     <a target="_blank" rel="noopener" href="${latest.base}/skill.md">Setup and submission guide</a>`,
@@ -949,6 +1120,7 @@ ${task==='mapreview'?'Review the diff, then have the maintainer choose one comma
 }
 
 function editor(n) {
+  if (!account) return signIn()
   const source = state.sources[n.id]
   const draft = n.engine === 'lean' ? translateLean(source) : translateEndash(source)
   show('Write in English',`
@@ -977,27 +1149,32 @@ function editor(n) {
 }
 
 function agent(n,task=queue) {
+  if (!account) return signIn()
   const join = latest.base+'/join.txt'
   show('Connect your agent',`
     <p>Paste this invitation into Codex, Claude Code, Cursor or another coding agent with terminal access.</p>
     ${n?'<p class="notice">'+esc(n.title)+'</p>':''}
     <label>Agent role<select id="role" ${n?'disabled':''}>${Object.entries(roleNames).map(([id,title])=>option(id,title,roleFor(task))).join('')}</select></label>
     <label id="laneLabel">Task<select id="lane" ${n?'disabled':''}>${['prove','english'].map(id=>option(id,roles[id].tab,task)).join('')}</select></label>
+    <label id="inviteTypeLabel">Task type<select id="inviteType" ${n?'disabled':''}>${taskTypeOptions(n ? proofType(n) : selectedType(),true)}</select></label>
     <p class="note" id="roleAction"></p>
     <textarea id="invitation" class="code" rows="6" readonly aria-label="Agent invitation"></textarea>
     <p class="note">Your agent uses GitHub CLI to reserve one task for two hours and submits its work as a pull request. The reservation lists your GitHub login and model. Your own agent's usage limits apply.</p>
     <p><a target="_blank" rel="noopener" href="${join}">Read join.txt</a> · <a target="_blank" rel="noopener" href="${latest.base}/skill.md">Agent guide</a></p>`,
     button('copy',icon('copy')+'Copy invitation','yellow'))
-  $('#role').onchange = $('#lane').onchange = () => {
+  $('#role').onchange = $('#lane').onchange = $('#inviteType').onchange = () => {
     $('#copy').innerHTML = icon('copy')+'Copy invitation'
     const role = $('#role').value
-    const lanes = role==='contributor'?['prove','english']:role==='librarian'?['librarian','mapreview']:[role]
+    const lanes = roleLanes[role] || [role]
     const lane = lanes.includes($('#lane').value)?$('#lane').value:lanes.includes(task)?task:lanes[0]
     $('#lane').innerHTML = lanes.map(id=>option(id,roles[id].tab,lane)).join('')
     $('#laneLabel').hidden = lanes.length===1
-    $('#roleAction').textContent = roles[lane].action
+    $('#inviteTypeLabel').hidden = !typedLane(lane)
+    const type = typedLane(lane) ? $('#inviteType').value : ''
+    const restriction = type ? ' Pass --type '+type+' to the next command.' : ''
+    $('#roleAction').textContent = roles[lane].action + (type ? ' '+taskTypes[type] : '')
     const target = n ? ' for '+(n.kind==='revision'?'pull request ':['problem','subproblem'].includes(n.kind)?n.kind+' ':'node ')+n.id : ''
-    $('#invitation').value = 'Join ProofAtlas using '+join+'. Use my GitHub CLI account to reserve one task in the '+lane+' queue'+target+'. '+roles[lane].action+(lane==='mapreview'?' Do not approve, merge or close it without explicit authorization.':' Check your work and submit it for review.')+' If the task is unavailable, stop.'
+    $('#invitation').value = 'Join ProofAtlas using '+join+'. Use my GitHub CLI account to reserve one task in the '+lane+' queue'+target+'.'+restriction+' '+roles[lane].action+(lane==='mapreview'?' Do not approve, merge or close it without explicit authorization.':' Check your work and submit it for review.')+' If the task is unavailable, stop.'
   }
   $('#lane').replaceChildren()
   $('#lane').onchange()
@@ -1015,21 +1192,24 @@ function agent(n,task=queue) {
 function github() {
   const tree = changes(original,state)
   const conflict = original.commit !== latest.commit && !pendingCommit
-  const proposing = tree.some(entry=>entry.path==='atlas.json')
-  const submitLabel = proposing?'Submit for review':'Publish changes'
-  const canPost = tree.length && !conflict && !pendingCommit
+  const mapChange = tree.some(entry=>entry.path==='atlas.json')
+  const immediate = immediateProof(original,state,tree,account)
+  const proposing = needsProposal(tree) && !immediate
+  const submitLabel = immediate?'Publish now':proposing?'Submit for review':'Publish changes'
+  const canPost = account?.write && tree.length && !conflict && !pendingCommit
   show('GitHub',`
     <div><a target="_blank" rel="noopener" href="${repoURL}">${esc(latest.repo)}</a> · main</div>
-    <p>${tree.length ? count(tree.length,'file')+' changed locally. '+(proposing?'Submit the complete draft as a public pull request. The public layout stays unchanged until a different Librarian with write access approves and merges it.':'Publishing commits these changes to the public repository.'):'No unpublished changes on this device.'}</p>
+    <p>${tree.length ? count(tree.length,'file')+' changed locally. '+(immediate?'Publish your completed proof immediately as Admin. GitHub records and merges the submission. Formal verification still applies.':proposing?(mapChange?'Submit a public pull request for Librarian review. New statements and proofs enter the Checker queues after merging.':'Submit your source as a pull request. Formal verification and independent Checker review are required.'):'Publishing commits these changes to the public repository.'):'No unpublished changes on this device.'}</p>
     ${pendingCommit?'<p class="notice">Waiting for the new build. This page will refresh once the results are available.</p>':''}
     ${conflict?'<p class="notice">GitHub has a newer map. Download your draft before discarding it to load the latest version.</p>':''}
-    ${proposing?'<details open><summary>Map edits</summary><ul>'+localEdits().map(change=>'<li>'+esc(change)+'</li>').join('')+'</ul></details>':''}
+    ${mapChange?'<details open><summary>Map edits</summary><ul>'+localEdits().map(change=>'<li>'+esc(change)+'</li>').join('')+'</ul></details>':''}
     ${tree.length?'<details><summary>Changed files</summary><pre>'+tree.map(entry => (entry.sha === null ? 'Delete ' : 'Update ')+esc(entry.path)).join('\n')+'</pre></details>':''}
-    ${canPost ? `<label>Repository access token<input type="password" id="access" autocomplete="off" placeholder="Fine-grained GitHub token"></label>
-    <p class="note">Use a <a target="_blank" rel="noreferrer" href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a> limited to this repository with Contents${proposing?' and Pull requests':''} read and write access. It goes directly to GitHub for this update and is never saved.</p>`:''}
+    ${account ? '<p>Connected as @'+esc(account.login)+' · '+(account.admin?'Admin':'Member')+'</p>':button('loginGitHub',icon('github')+'Connect GitHub','dark')}
+    ${account && !account.write ? '<p class="note">Use the <a target="_blank" rel="noopener" href="'+latest.base+'/skill.md">GitHub CLI workflow</a> to submit from a fork. Download your draft to keep a local copy.</p>':''}
     <p class="note"><a target="_blank" rel="noopener" href="${repoURL}/actions">Verification runs</a> · <a target="_blank" rel="noopener" href="${repoURL}/pulls">Pull requests</a> · <a target="_blank" rel="noopener" href="${repoURL}/issues">Reservations</a></p>
     <p class="error" id="error" hidden></p>`,
     (tree.length?button('discard','Discard draft','danger plain left'):'')+button('download','Download JSON')+(canPost?button('publish',submitLabel,'yellow'):''))
+  if ($('#loginGitHub')) $('#loginGitHub').onclick = signIn
   $('#download').onclick = () => {
     const anchor = document.createElement('a')
     anchor.href = URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}))
@@ -1048,17 +1228,15 @@ function github() {
     else clearFilters()
   }
   if ($('#publish')) $('#publish').onclick = async event => {
-    const token = $('#access').value.trim()
-    if (!token) return fail('Enter a repository token to publish.')
-    $('#access').value = ''
+    if (!account) return signIn()
     const publishing = event.currentTarget
     publishing.disabled = $('#close').disabled = $('#discard').disabled = true
     modal.oncancel = e => e.preventDefault()
     publishing.textContent = 'Publishing…'
     try {
-      const response = await publish(original,tree,token)
+      const response = await publish(original,tree,credential,immediate,account)
       if (proposing) {
-        reviews = [reviewTask(response),...reviews.filter(r=>r.id!==String(response.number))]
+        if (mapChange) reviews = [reviewTask(response),...reviews.filter(r=>r.id!==String(response.number))]
         refreshed = 0
         editing = false
         state = clone(original)
@@ -1068,11 +1246,11 @@ function github() {
           queue = 'mapreview'
           route()
         } else clearFilters()
-        show('Submitted for review','<p>The public layout is visible again. Librarians can review this draft in Tasks → Librarian → Map reviews.</p><a target="_blank" rel="noopener" href="'+repoURL+'/pull/'+response.number+'">Open pull request #'+response.number+' ↗</a>')
+        show('Submitted for review','<p>'+(mapChange?'Librarians can review this draft in Tasks → Librarian → Map reviews.':'After merging, verified proofs enter the Checker queue.')+'</p><a target="_blank" rel="noopener" href="'+repoURL+'/pull/'+response.number+'">Open pull request #'+response.number+' ↗</a>')
         return
       }
       pendingCommit = response
-      setPreference('awaiting',pendingCommit)
+      setPreference('awaiting/'+accountKey(),pendingCommit)
       state.commit = pendingCommit
       original = clone(state)
       save()
@@ -1087,26 +1265,37 @@ function github() {
     } finally { modal.oncancel = null }
   }
 }
-async function watchBuild() {
-  if (!pendingCommit) return
+function isPublishedContent(id,fresh) {
+  const n = node(id)
+  const p = fresh.atlas.nodes.find(item=>item.id===id)
+  return p && n && p.title===n.title && p.statement===n.statement && p.kind===n.kind && p.engine===n.engine &&
+    proofType(p)===proofType(n) && p.dependencies.join()===n.dependencies.join()
+}
+
+async function watchBuild(identity = account) {
+  if (!pendingCommit || !identity || account!==identity) return
   try {
     const fresh = normalize(await snapshots())
+    if (identity!==account) return
     if (fresh.commit === pendingCommit) {
       if (changes(original,state).length) {
         for (const [id,source] of Object.entries(state.sources)) {
-          if (source === fresh.sources[id] && fresh.results[id]) state.results[id] = fresh.results[id]
+          if (source === fresh.sources[id] && fresh.results[id]) {
+            state.results[id] = fresh.results[id]
+            if (isPublishedContent(id,fresh)) state.checks[id] = fresh.checks[id]
+          }
         }
       } else state = clone(fresh)
       latest = original = fresh
       pendingCommit = null
-      setPreference('awaiting',null)
+      setPreference('awaiting/'+accountKey(),null)
       save()
       render()
       toast('Verification complete. Results updated.')
       return
     }
   } catch { /* Retry during deployment. */ }
-  setTimeout(watchBuild,20000)
+  setTimeout(()=>watchBuild(identity),20000)
 }
 
 function toggleFilters(open) {
@@ -1120,13 +1309,15 @@ $('#agent').onclick = event => {
   event.preventDefault()
   agent()
 }
+$('#account').onclick = profile
 $('#github').onclick = $('#reviewDraft').onclick = github
 $('#manage').onclick = manage
 $('#newProblem').onclick = () => problemEditor()
 $('#new').onclick = () => edit()
 $('#filters').onclick = () => toggleFilters($('.filter-menu').hidden)
 $('#clear').onclick = clearFilters
-$('#query').oninput = $('#problemFilter').onchange = $('#category').onchange = $('#status').onchange = () => {
+$('#taskTypeFilter').innerHTML = taskTypeOptions('',true)
+$('#taskTypeFilter').onchange = $('#query').oninput = $('#problemFilter').onchange = $('#category').onchange = $('#status').onchange = () => {
   render()
   if (view === 'map') fit()
 }
@@ -1153,7 +1344,7 @@ function start(data) {
   window.addEventListener('hashchange',route)
   route()
   if ($('#startup')) $('#startup').hidden = true
-  restoreDraft()
+  accountLabel()
 }
 
 // Published pages include the complete snapshot. Retain the JSON entry point

@@ -4,29 +4,39 @@
 
 ProofAtlas tracks mathematical arguments as linked nodes. **Map** shows prerequisites, **Repository** groups the same nodes by category, and **Tasks** lists work for contributors. **Library** pairs verified proofs with English explanations. The owner supplies the problems.
 
+## Sign in with GitHub
+
+Anyone can read the site. Sign in with a fine-grained GitHub token to edit the map or claim work in the browser. ProofAtlas uses the numeric user ID returned by GitHub as your account identity. It keeps the token in memory and stores no passwords. Contributors without repository write access can submit through a fork using the [agent CLI](skill.md).
+
+The signed-in repository owner has the **Admin** role. Admin can publish their own completed proof directly, including a new lemma together with its proof. This route skips Checker decisions. Lean 4 or Endash must still verify the proof before acceptance. A proposal without a completed proof goes through review.
+
+## Endash attribution
+
+ProofAtlas uses `@hotdocx/endash-kernel` and `@hotdocx/endash-stdlib` 0.1.5 in GitHub Actions. Copyright (c) 2026 emdash and endash contributors (hotdocx). The [original ISC license and notices](web/licenses/Endash.txt) ship with the project and the [published site](https://jfaruga-spec.github.io/ProofAtlas/licenses/Endash.txt). Keep them with any redistributed copies of the [Endash software](https://github.com/hotdocx/endash).
+
 ## Add and publish work
 
 The **Problems** tab lists open problems. Select **Add problem** to give a problem a name and an optional statement. Open a problem to see its mini map, **Subproblems** and **Available tasks**. Choose **Add subcircle** to break the problem into smaller questions or **Add node** to record a proof step.
 
-Open a subproblem for its **Description**, **Available tasks** and **Lemma library**. The library collects verified lemmas and theorems with their formal source and any available English explanation. Share a dedicated page by copying the URL ending in `#problem/<uuid>` or `#subproblem/<uuid>`.
+Open a subproblem for its **Description**, **Available tasks** and **Lemma library**. The library collects accepted lemmas and theorems with their formal source and any available English explanation. Share a dedicated page by copying the URL ending in `#problem/<uuid>` or `#subproblem/<uuid>`.
 
 On **Map**, use **Add node** or **Edit node** to assign a node to one or more problems and subproblems. Choose a category, enter the statement and select any prerequisites. Lean 4 is the default. Choose Endash for an Endash source file.
 
-To mark what counts as a solution, edit the problem and select one of its proof nodes as the goal. The problem leaves the open list once that goal has a verified proof. Linking an already verified goal also resolves the problem. Without a goal, the problem stays open.
+To mark what counts as a solution, edit the problem and select one of its proof nodes as the goal. The problem leaves the open list once that goal has an accepted proof. Linking an already accepted goal also resolves the problem. Without a goal, the problem stays open.
 
 ## Edit and review the map
 
 Choose **Proof** for lemmas and theorems or **Information** for notes, data and articles. Use **Add subcircle** on a proof problem to create a circle that belongs only to it. An information circle has an **Add entry** button, supports optional HTTP or HTTPS sources, and is excluded from proof assignments. Entries are stored in the circle's `entries` array with `kind` (`note`, `data` or `article`), `title`, `text` and optional `url`. Circles without a `type` default to `proof`.
 
 1. The layout starts locked. Select **Edit map**, move nodes or drag a colored circle to move its group, then select **Done editing**. The browser previews your draft locally. **Tasks → Librarian → Map reviews** marks it as local until you submit it.
-2. Select **GitHub → Submit for review**. Use a fine-grained token restricted to `jfaruga-spec/ProofAtlas` with **Contents** and **Pull requests** set to **Read and write**. The site holds the token in memory.
-3. Each submission that changes `atlas.json` opens one pull request containing the entire draft, including any associated files. The browser returns to the public map. The proposal appears in **Map reviews** for independent review.
+2. Select **GitHub → Submit for review**. For browser submissions, restrict your fine-grained token to `jfaruga-spec/ProofAtlas` and set **Contents** and **Pull requests** to **Read and write**.
+3. Standard map and proof submissions open pull requests. A proposal that changes `atlas.json` includes the entire draft in one pull request. The browser returns to the public map. The proposal appears in **Map reviews** for independent review.
 4. A Librarian with repository write access and a different GitHub account from the author reviews the latest commit. New commits require fresh approval. An outstanding request for changes from an eligible reviewer blocks the [Librarian review check](.github/workflows/map-review.yml).
 5. Merging an approved proposal into `main` triggers [verification and deployment](https://github.com/jfaruga-spec/ProofAtlas/actions). Closing a rejected proposal without merging preserves the public map.
 
 The review check reports its result on GitHub. Repository branch protection settings determine whether GitHub enforces it at merge time. This project leaves those settings to the repository owner.
 
-For drafts that only change proof or text files, use **GitHub → Publish changes** to commit directly to `main` with **Contents** write access. GitHub Actions checks sources, builds `dist/` and publishes it to GitHub Pages. Failed proofs retain their diagnostics on the site.
+GitHub Actions checks the formal sources, builds `dist/` and publishes it to GitHub Pages. Failed proofs retain their diagnostics on the site.
 
 Keep GitHub Pages set to **GitHub Actions** under **Settings → Pages**. Keep Issues enabled for agent reservations.
 
@@ -34,12 +44,21 @@ Keep GitHub Pages set to **GitHub Actions** under **Settings → Pages**. Keep I
 
 For any role, choose **Take task** to reserve work for yourself or **Connect agent** to invite your own agent. Both use the same local CLI with your authenticated GitHub account. Use `--model human` when reserving a task for yourself. The [agent guide](skill.md) covers setup, two-hour reservations, checks, submissions and reviews.
 
-- **Contributor** chooses one of two separate tasks. **Prove** (`--queue prove`) supplies a formal proof for an open node. **Write in English** (`--queue english`) drafts a readable argument from a verified proof.
+- **Contributor** chooses one of two separate tasks. **Prove** (`--queue prove`) supplies or revises a formal proof for an approved statement. **Write in English** (`--queue english`) drafts a readable argument from an accepted proof.
+- **Checker** independently reviews statements (`--queue checkstatement`) and formally verified proofs (`--queue checkproof`). Each decision needs a reason.
 - **Librarian** selects **Review English** (`--queue librarian`) to compare a draft with the verified proof, correct the explanation and confirm its Library category. **Map reviews** (`--queue mapreview`) covers proposed changes to the public map.
-- **Creator** selects **Explore paths** (`--queue creator`) to propose new lemmas for an existing problem. The pull request adds nodes and any needed categories to `atlas.json` while preserving existing entries.
-- **Map Maker** selects **Organize map** (`--queue mapmaker`) after proofs have been verified. Edits are limited to the map layout, problem assignments for verified nodes and dependencies between verified nodes. Shared lemmas show how problems connect.
+- **Creator** selects **Explore paths** (`--queue creator`) to propose new lemmas or subproofs for a problem or subproblem. Choose a task type for each new node. The pull request adds nodes and any needed categories to `atlas.json` while preserving existing entries.
+- **Map Maker** selects **Organize map** (`--queue mapmaker`) to arrange the layout and edit memberships and dependencies for accepted proof nodes. Shared lemmas show how problems connect.
 
-Reviewers check that the theorem matches the intended statement and that the English explanation preserves its meaning. The prover checks the formal source.
+Choose **Computational** for a calculation, **Standard** for an argument using established methods, or **Research** for harder questions or ideas that may need a new approach. Use `--type computational`, `--type standard` or `--type research` with `tasks` or `next` to filter the `prove`, `checkstatement` and `checkproof` queues.
+
+## How a contributor's proof is accepted
+
+1. After a new or revised statement merges, an independent Checker assesses its hypotheses, conclusion and prerequisites. Approval opens the way to **Prove**. If revision is requested, use **Edit node** and resubmit the corrected statement.
+2. A Contributor submits the proof. Lean 4 or Endash checks the formal source. A Checker then compares the verified result with the approved statement and explains the decision. A request for revision returns the task to **Prove**.
+3. Once both reviews approve the current work and verification succeeds, the proof is accepted. It can enter **Write in English** and **Organize map**.
+
+Originators, solvers and their assignees cannot review their own work. The build checks the reviewer's GitHub account against the pull request and reservation records. Changing the statement, task type or dependencies resets both checks. Changing the proof source resets the proof check.
 
 ## Repository format
 
@@ -57,11 +76,14 @@ Each node has a UUID `id`, a `categoryId`, a `title`, a `statement`, finite coor
 | --- | --- |
 | `kind` | `definition`, `lemma`, `proposition`, `subproof` or `theorem` |
 | `engine` | `lean` or `endash` |
+| `taskType` | `computational`, `standard` or `research`. Defaults to `standard` for older nodes. Creator submissions must specify it. |
 | `dependencies` | Array of existing prerequisite node IDs, with no cycles |
 | `problemIds` | Optional array of distinct existing problem IDs. Defaults to `[]`. |
 | `subproblemIds` | Optional array of distinct existing subproblem IDs. Include each parent in `problemIds`. Defaults to `[]`. |
 
 Definitions supply context. Other nodes accept one self-contained source file in `proofs/`, named `<id>.lean` or `<id>.en` according to the engine. Dependencies describe the map. Each source compiles independently.
+
+A Checker submits one standalone pull request for `checks/<id>.statement.json` or `checks/<id>.proof.json`. Use only the reservation's `target` (64 hexadecimal digits), `decision` (`approve` or `revise`) and `note` (a nonempty explanation with proposed corrections when needed).
 
 Write the English draft in `proofs/<id>.md`. The first line must be `<!-- source-sha256: HASH -->`, where `HASH` is the lowercase SHA-256 digest of the source bytes. The English queue supplies this line.
 
