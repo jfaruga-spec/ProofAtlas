@@ -3,11 +3,18 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)));
 const ttl = 2 * 60 * 60 * 1000;
 const leasePrefix = 'ProofAtlas lease ';
+const queues = {
+  prove: { title: 'Proof', check: 'formal source' },
+  english: { title: 'English draft', check: 'source hash and nonempty text' },
+  librarian: { title: 'Library review', check: 'source and draft hashes, category and reviewed text' },
+  creator: { title: 'New proof path', check: 'additive changes to the reserved problem' },
+  mapmaker: { title: 'Map update', check: 'verified nodes, circle positions and acyclic dependencies' },
+};
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 function requireThat(condition, message) {
@@ -54,7 +61,8 @@ function gitBlob(source) {
 }
 
 function localFile(path) {
-  requireThat(lstatSync('proofs').isDirectory() && lstatSync(path).isFile(), 'Expected a regular file in proofs/.');
+  const folder = path.includes('/') ? path.split('/')[0] : '.';
+  requireThat(lstatSync(folder).isDirectory() && lstatSync(path).isFile(), 'Expected a regular file at ' + path);
   return readFileSync(path);
 }
 
@@ -63,7 +71,7 @@ function publishedSource(path, expectedBlob) {
   const source = localFile(path);
   if (gitBlob(source) === expectedBlob) return source;
   const lf = Buffer.from(source.toString('utf8').replace(/\r\n/g, '\n'));
-  requireThat(gitBlob(lf) === expectedBlob, 'Local proof differs from GitHub. Update ' + path + ' first.');
+  requireThat(gitBlob(lf) === expectedBlob, 'Local file differs from GitHub. Update ' + path + ' first.');
   return lf;
 }
 
@@ -77,29 +85,73 @@ async function verifiedResults(repo) {
   return data.results;
 }
 
-function englishTask(base, node, source, paths, result) {
-  if (result?.status !== 'verified' || result.engine !== node.engine) return;
-  const bytes = publishedSource(source, paths.get(source));
-  const sha256 = createHash('sha256').update(bytes).digest('hex');
-  if (result.sha256 !== sha256) return;
+function nonempty(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
 
-  const file = 'proofs/' + node.id + '.md';
-  const firstLine = '<!-- source-sha256: ' + sha256 + ' -->';
-  const fileSha = paths.get(file);
-  if (fileSha) {
-    // Read the published text independently of any local revisions under review.
-    let text = existsSync(file) && localFile(file);
-    if (!text || gitBlob(text) !== fileSha) {
-      text = Buffer.from(api(base + '/git/blobs/' + fileSha).content, 'base64');
-    }
-    const [header, ...body] = text.toString('utf8').split(/\r?\n/);
-    if (header === firstLine && body.join('\n').trim()) return;
+function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+// Read the published file independently of local edits being prepared for review.
+function originalFile(base, file, fileSha) {
+  if (!fileSha) return;
+  if (existsSync(file)) {
+    const bytes = localFile(file);
+    if (gitBlob(bytes) === fileSha) return bytes;
   }
-  return { file, source, firstLine, fileSha };
+  return Buffer.from(api(base + '/git/blobs/' + fileSha).content, 'base64');
+}
+
+function validReview(review, hashes) {
+  return review?.sourceSha256 === hashes.sourceSha256 && review.draftSha256 === hashes.draftSha256
+    && nonempty(review.category) && nonempty(review.english);
+}
+
+function verifiedHash(node, source, paths, result) {
+  if (result?.status !== 'verified' || result.engine !== node.engine || !paths.has(source)) return;
+  const hash = sha256(publishedSource(source, paths.get(source)));
+  if (result.sha256 === hash) return hash;
+}
+
+function writingTask(base, queue, node, source, paths, result) {
+  const sourceSha256 = verifiedHash(node, source, paths, result);
+  if (!sourceSha256) return;
+
+  const draft = 'proofs/' + node.id + '.md';
+  const firstLine = '<!-- source-sha256: ' + sourceSha256 + ' -->';
+  const draftSha = paths.get(draft);
+  const bytes = originalFile(base, draft, draftSha);
+  const [header, ...body] = (bytes?.toString('utf8') || '').split(/\r?\n/);
+  const ready = header === firstLine && nonempty(body.join('\n'));
+  if (queue === 'english') {
+    if (!ready) return { file: draft, source, firstLine, fileSha: draftSha };
+    return;
+  }
+  if (!ready) return;
+  const file = 'reviews/' + node.id + '.json';
+  const fileSha = paths.get(file);
+  const hashes = { sourceSha256, draftSha256: sha256(bytes) };
+  const reviewed = originalFile(base, file, fileSha);
+  if (reviewed && validReview(JSON.parse(reviewed.toString('utf8')), hashes)) return;
+  return { file, source, draft, draftSha, fileSha, ...hashes };
+}
+
+function pendingTasks(base) {
+  const pending = new Set();
+  for (const pr of pages(base + '/pulls')) {
+    const branch = pr.head.ref.match(/^proofatlas\/([a-z]+\/[0-9a-f-]+)-\d+$/i);
+    if (branch) pending.add(branch[1]);
+  }
+  return pending;
+}
+
+function branchTip({ base, repo }) {
+  return api(base + '/git/ref/heads/' + repo.default_branch).object.sha;
 }
 
 async function readBoard({ base, repo }, queue, selected) {
-  const sha = api(base + '/git/ref/heads/' + repo.default_branch).object.sha;
+  const sha = branchTip({ base, repo });
   const atlas = gh(['api', '--hostname', 'github.com', base + '/contents/atlas.json?ref=' + sha,
     '-H', 'Accept: application/vnd.github.raw+json']);
   const tree = api(base + '/git/trees/' + sha + '?recursive=1');
@@ -109,18 +161,40 @@ async function readBoard({ base, repo }, queue, selected) {
   const hasProof = id => nodes.has(id) && paths.has(fileFor(nodes.get(id)));
   const ready = id => nodes.get(id)?.kind === 'definition' || hasProof(id);
   const leases = activeLeases(base);
-  const pending = new Set();
-  for (const pr of pages(base + '/pulls')) {
-    const branch = pr.head.ref.match(/^proofatlas\/((?:prove|english)\/[0-9a-f-]+)-\d+$/i);
-    if (branch) pending.add(branch[1]);
-  }
-
-  let results;
+  const pending = pendingTasks(base);
   const tasks = new Map();
-  for (const node of atlas.nodes) {
-    if (node.kind === 'definition' || (selected && node.id !== selected)) continue;
+  const byProblem = queue === 'creator' || queue === 'mapmaker';
+  const candidates = byProblem ? atlas.problems || [] : atlas.nodes;
+  const verified = new Map();
+  const eligible = new Set();
+  let results;
+  if (queue === 'mapmaker' && candidates.length) {
+    for (const node of atlas.nodes) {
+      if (node.kind === 'definition' || !hasProof(node.id)) continue;
+      results ??= await verifiedResults(repo);
+      const hash = verifiedHash(node, fileFor(node), paths, results[node.id]);
+      if (!hash) continue;
+      verified.set(node.id, hash);
+      const groups = node.problemIds?.length ? node.problemIds : [candidates[0].id];
+      for (const id of groups) eligible.add(id);
+    }
+  }
+  const verificationKey = queue === 'mapmaker' ? sha256(JSON.stringify([...verified])) : undefined;
+  for (const item of candidates) {
+    if (selected && item.id !== selected) continue;
+    const key = queue + '/' + item.id;
+    if (byProblem) {
+      if (queue === 'mapmaker' && !eligible.has(item.id)) continue;
+      requireThat(uuid.test(item.id) && paths.has('atlas.json'), 'Invalid problem or missing atlas.');
+      const fileSha = paths.get('atlas.json');
+      const fingerprint = sha256(JSON.stringify([queue, item.id, fileSha, verificationKey]));
+      tasks.set(key, { key, queue, problem: item, file: 'atlas.json', fileSha, fingerprint });
+      continue;
+    }
+
+    const node = item;
+    if (node.kind === 'definition') continue;
     const source = fileFor(node);
-    const key = queue + '/' + node.id;
     let details;
     if (queue === 'prove') {
       if (!node.statement.trim() || hasProof(node.id) || !node.dependencies.every(ready)) continue;
@@ -128,21 +202,20 @@ async function readBoard({ base, repo }, queue, selected) {
     } else {
       if (!hasProof(node.id)) continue;
       results ??= await verifiedResults(repo);
-      details = englishTask(base, node, source, paths, results[node.id]);
+      details = writingTask(base, queue, node, source, paths, results[node.id]);
       if (!details) continue;
     }
-    const target = [node.id, node.kind, node.engine, node.statement, node.dependencies, details.firstLine, details.fileSha];
-    const fingerprint = createHash('sha256').update(JSON.stringify(target)).digest('hex');
+    const fingerprint = sha256(JSON.stringify([queue, node, details]));
     tasks.set(key, { key, queue, node, fingerprint, ...details });
   }
   const available = [...tasks.values()].filter(task => !leases.has(task.key) && !pending.has(task.key));
-  return { sha, tasks, leases, pending, available };
+  return { sha, atlas, verified, tasks, leases, pending, available };
 }
 
 function leaseId(issue) {
   if (issue.pull_request || !issue.title.startsWith(leasePrefix)) return;
   const [queue, id] = issue.title.slice(leasePrefix.length).split(' ');
-  if (['prove', 'english'].includes(queue) && uuid.test(id) && /^ProofAtlas reservation\r?\n/.test(issue.body)) {
+  if (Object.hasOwn(queues, queue) && uuid.test(id) && /^ProofAtlas reservation\r?\n/.test(issue.body)) {
     return queue + '/' + id;
   }
 }
@@ -175,12 +248,18 @@ function claim(session, board, id, model) {
     return { available: 0 };
   }
   requireThat(/^[a-zA-Z0-9._:/-]{1,100}$/.test(model || ''), 'Supply --model MODEL_ID.');
-  const { queue, node, file, key, fingerprint } = task;
-  mkdirSync('proofs', { recursive: true });
-  requireThat(lstatSync('proofs').isDirectory(), 'Expected a proofs directory.');
-  if (existsSync(file)) requireThat(lstatSync(file).isFile(), 'Invalid local destination.');
+  const { queue, node, problem, file, key, fingerprint } = task;
+  if (problem) {
+    publishedSource(file, task.fileSha);
+  } else {
+    const folder = file.split('/')[0];
+    mkdirSync(folder, { recursive: true });
+    requireThat(lstatSync(folder).isDirectory(), 'Expected a regular destination directory.');
+    if (existsSync(file)) requireThat(lstatSync(file).isFile(), 'Invalid local destination.');
+  }
+  if (queue === 'librarian') publishedSource(task.draft, task.draftSha);
   const issue = api(session.base + '/issues', 'POST', {
-    title: leasePrefix + queue + ' ' + node.id,
+    title: leasePrefix + queue + ' ' + (problem || node).id,
     body: ['ProofAtlas reservation', 'Model: ' + model, 'Target: ' + fingerprint,
       'File: ' + file, 'Expires two hours after creation.'].join('\n'),
   });
@@ -189,12 +268,134 @@ function claim(session, board, id, model) {
     api(session.base + '/issues/' + issue.number, 'PATCH', { state: 'closed' });
     throw new Error('Reservation unavailable. Run tasks and select another proof.');
   }
-  return { ...receipt(issue), ...task };
+  const verifiedIds = queue === 'mapmaker' ? [...board.verified.keys()] : undefined;
+  return { ...receipt(issue), ...task, verifiedIds };
 }
 
-function checkedFile(task) {
+function validateAdditions(atlas, proposal, problemId) {
+  requireThat(Array.isArray(proposal.nodes) && Array.isArray(proposal.categories), 'Expected nodes and categories.');
+  const original = {
+    ...proposal,
+    nodes: proposal.nodes.slice(0, atlas.nodes.length),
+    categories: proposal.categories.slice(0, atlas.categories.length),
+  };
+  requireThat(isDeepStrictEqual(original, atlas), 'Preserve every existing node, category, problem and top-level field.');
+  const additions = proposal.nodes.slice(atlas.nodes.length);
+  requireThat(additions.length > 0, 'Append at least one new lemma or subproof.');
+  const ids = new Set([...atlas.categories, ...atlas.problems, ...atlas.nodes].map(item => item.id));
+  const names = new Set(atlas.categories.map(item => item.name.trim().toLowerCase()));
+  const categories = new Set(atlas.categories.map(item => item.id));
+  for (const category of proposal.categories.slice(atlas.categories.length)) {
+    requireThat(uuid.test(category.id) && !ids.has(category.id) && nonempty(category.name), 'Invalid new category.');
+    requireThat(Object.keys(category).length === 2, 'Use only id and name for a new category.');
+    const name = category.name.trim().toLowerCase();
+    requireThat(!names.has(name), 'Reuse the existing category ' + category.name + '.');
+    requireThat(additions.some(node => node.categoryId === category.id), 'Remove unused new categories.');
+    ids.add(category.id);
+    names.add(name);
+    categories.add(category.id);
+  }
+  const statements = new Set(atlas.nodes.filter(node => node.problemIds?.includes(problemId))
+    .map(node => node.statement.trim().replace(/\s+/g, ' ')));
+  const fields = ['id','title','categoryId','kind','engine','dependencies','problemIds','statement','x','y','english'];
+  for (const node of additions) {
+    requireThat(uuid.test(node.id) && !ids.has(node.id), 'Use a fresh UUID for each new node.');
+    ids.add(node.id);
+    requireThat(Object.keys(node).every(key => fields.includes(key)) && (node.english ?? '') === '',
+      'Only add map fields. English drafts have their own queue.');
+    requireThat(['lemma', 'subproof'].includes(node.kind) && ['lean', 'endash'].includes(node.engine)
+      && nonempty(node.title) && nonempty(node.statement) && categories.has(node.categoryId)
+      && Number.isFinite(node.x) && Number.isFinite(node.y), 'Invalid new lemma or subproof.');
+    requireThat(isDeepStrictEqual(node.problemIds, [problemId]), 'Link all additions to the reserved problem only.');
+    const statement = node.statement.trim().replace(/\s+/g, ' ');
+    requireThat(!statements.has(statement), 'This statement already exists in the problem.');
+    statements.add(statement);
+  }
+
+  validateDependencies(proposal.nodes);
+}
+
+function validateDependencies(nodes) {
+  const remaining = new Map();
+  const dependents = new Map(nodes.map(node => [node.id, []]));
+  const ready = [];
+  for (const node of nodes) {
+    const deps = node.dependencies;
+    requireThat(Array.isArray(deps) && new Set(deps).size === deps.length, 'Use distinct dependency IDs.');
+    remaining.set(node.id, deps.length);
+    if (!deps.length) ready.push(node.id);
+    for (const id of deps) {
+      requireThat(dependents.has(id), 'Missing dependency ' + id);
+      dependents.get(id).push(node.id);
+    }
+  }
+  for (const id of ready) {
+    for (const next of dependents.get(id)) {
+      remaining.set(next, remaining.get(next) - 1);
+      if (remaining.get(next) === 0) ready.push(next);
+    }
+  }
+  requireThat(ready.length === nodes.length, 'Circular dependency in the proposed map.');
+}
+
+function validateMap({ atlas, verified }, proposal) {
+  const { nodes, problems } = proposal;
+  requireThat(nodes?.length === atlas.nodes.length && problems?.length === atlas.problems.length
+    && Array.isArray(nodes) && Array.isArray(problems), 'Keep every existing node and problem.');
+  requireThat(isDeepStrictEqual({ ...proposal, nodes: atlas.nodes, problems: atlas.problems }, atlas),
+    'Keep all categories and top-level fields intact.');
+
+  const groups = new Set(atlas.problems.map(item => item.id));
+  let changed = false;
+  function checkPosition(before, after, fields) {
+    const original = { ...after };
+    for (const field of fields) {
+      if (Object.hasOwn(before, field)) original[field] = before[field];
+      else delete original[field];
+    }
+    requireThat(isDeepStrictEqual(before, original), 'Preserve IDs, text, order and all fixed fields.');
+    requireThat(Number.isFinite(after.x) && Number.isFinite(after.y), 'Use finite map coordinates.');
+    if (before.x !== after.x || before.y !== after.y) changed = true;
+  }
+
+  for (const [index, problem] of problems.entries()) {
+    checkPosition(atlas.problems[index], problem, ['x', 'y']);
+  }
+  for (const [index, node] of nodes.entries()) {
+    const before = atlas.nodes[index];
+    if (isDeepStrictEqual(node, before)) continue;
+    requireThat(verified.has(before.id), 'Only verified nodes can be changed.');
+    checkPosition(before, node, ['x', 'y', 'dependencies', 'problemIds']);
+    const ids = node.problemIds === undefined ? [] : node.problemIds;
+    requireThat(Array.isArray(ids) && ids.every(id => groups.has(id)) && new Set(ids).size === ids.length,
+      'Use distinct, existing problem IDs.');
+    for (const field of ['dependencies', 'problemIds']) {
+      const current = node[field] === undefined ? [] : node[field];
+      requireThat(Array.isArray(current), 'Expected an array for ' + field);
+      if (!isDeepStrictEqual(new Set(before[field]), new Set(current))) changed = true;
+    }
+  }
+  validateDependencies(nodes);
+  requireThat(changed, 'Change a position, dependency or problem membership.');
+}
+
+function checkedFile(task, board) {
   const path = task.file;
   const source = localFile(path);
+  if (task.queue === 'mapmaker') {
+    validateMap(board, JSON.parse(source.toString('utf8')));
+    return source;
+  }
+  if (task.queue === 'creator') {
+    validateAdditions(board.atlas, JSON.parse(source.toString('utf8')), task.problem.id);
+    return source;
+  }
+  if (task.queue === 'librarian') {
+    const review = JSON.parse(source.toString('utf8'));
+    requireThat(validReview(review, task) && Object.keys(review).length === 4,
+      'Use both exact hashes, a nonempty category and the reviewed English proof.');
+    return source;
+  }
   if (task.queue === 'english') {
     const [header, ...body] = source.toString('utf8').split(/\r?\n/);
     requireThat(header === task.firstLine, 'Use the exact firstLine from your reservation.');
@@ -218,9 +419,11 @@ function destination({ repo, base, user }) {
 }
 
 function submit(session, board, issue, task, existing, branch) {
-  const { file: path, node } = task;
-  const source = checkedFile(task);
-  const title = task.queue === 'prove' ? 'Proof: ' : 'English proof: ';
+  const { file: path, node, problem } = task;
+  const source = checkedFile(task, board);
+  const title = queues[task.queue].title + ': ';
+  const target = problem || node;
+  requireThat(branchTip(session) === board.sha, 'Upstream changed during checking. Retry with the latest files.');
   const dest = destination(session);
   const remote = 'repos/' + dest.full_name;
   const ref = 'refs/heads/' + branch;
@@ -237,12 +440,19 @@ function submit(session, board, issue, task, existing, branch) {
   const blob = gitBlob(source);
   if (blob !== fileSha) {
     api(remote + '/contents/' + path, 'PUT', {
-      branch, message: title + node.id, content: source.toString('base64'), sha: fileSha,
+      branch, message: title + target.id, content: source.toString('base64'), sha: fileSha,
     });
   }
+  if (!existing) {
+    requireThat(!pendingTasks(session.base).has(task.key), 'Another submission is pending review.');
+    requireThat(activeLeases(session.base).get(task.key)?.number === issue.number,
+      'This reservation is no longer active.');
+    requireThat(branchTip(session) === board.sha, 'Upstream changed. Refresh the task before opening a PR.');
+  }
+  const description = problem ? 'Problem: ' + problem.id : 'Node: ' + node.id + '\n\nEngine: ' + node.engine;
   const pr = existing || api(session.base + '/pulls', 'POST', {
-    title: (title + node.title).slice(0, 180), head, base: session.repo.default_branch,
-    body: ['Closes #' + issue.number, 'Node: ' + node.id, 'Engine: ' + node.engine].join('\n\n'),
+    title: (title + (problem ? problem.name : node.title)).slice(0, 180), head, base: session.repo.default_branch,
+    body: ['Closes #' + issue.number, description].join('\n\n'),
   });
   return { url: pr.html_url, number: pr.number, branch };
 }
@@ -255,7 +465,7 @@ async function run() {
   const commands = ['attach', 'tasks', 'next', 'check', 'submit', 'status', 'release'];
   requireThat(commands.includes(command) && !extra.length,
     'Usage: node scripts/agent.mjs attach | tasks | next [ID] --model MODEL | check N | submit N | status [N] | release N');
-  requireThat(['prove', 'english'].includes(values.queue), 'Select --queue prove or --queue english.');
+  requireThat(Object.hasOwn(queues, values.queue), 'Select --queue prove, english, librarian, creator or mapmaker.');
   const session = connect();
   const { repo, user, base } = session;
   if (command === 'attach') {
@@ -289,8 +499,8 @@ async function run() {
   requireThat(task && issue.body.split(/\r?\n/).includes('Target: ' + task.fingerprint),
     'Task changed or completed. Review the current queue before continuing.');
   if (command === 'check') {
-    checkedFile(task);
-    return { queue, file: task.file, checked: queue === 'prove' ? 'formal source' : 'source hash and nonempty text' };
+    checkedFile(task, board);
+    return { queue, file: task.file, checked: queues[queue].check };
   }
   if (pr) {
     requireThat(pr.state === 'open', 'The existing pull request is closed.');

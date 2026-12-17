@@ -1,4 +1,5 @@
 const icons = {
+  problems: '<circle cx="8.5" cy="12" r="7"/><circle cx="15.5" cy="12" r="7"/>',
   map: '<circle cx="6" cy="16" r="3"/><circle cx="18" cy="17" r="3"/><circle cx="13" cy="5" r="3"/><path d="m8 13 3-5m4 0 2 6m-8 2 6 1"/>',
   tasks: '<rect x="4" y="4" width="16" height="17" rx="3"/><rect x="9" y="2" width="6" height="4" rx="1" fill="white"/><path d="m8 13 3 3 5-6"/>',
   repo: '<path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/>',

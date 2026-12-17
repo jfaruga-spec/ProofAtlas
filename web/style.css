@@ -7,7 +7,7 @@ svg{width:18px;height:18px;flex-shrink:0}
 button,input,textarea,select{font:inherit;color:inherit}
 button,select,.search,.picker,.button{background:white;border:1px solid #d5d7cf;border-radius:9px;min-height:40px;padding:0 15px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:.90625rem;font-weight:550;white-space:nowrap;cursor:pointer;box-shadow:0 1px 2px #15181108;text-decoration:none}
 button:hover,.button:hover,select:hover{background:#f2f3ed;border-color:#bcbbb3}
-button:active:not(.node){transform:translateY(1px)}
+button:active:not(.node,.region){transform:translateY(1px)}
 button:disabled{opacity:.55;cursor:default}
 button.plain{background:transparent;box-shadow:none;border-color:transparent}
 .plain:hover{background:#1919150b}
@@ -80,6 +80,17 @@ kbd{font:13px var(--mono);padding:1px 6px;border:1px solid #e3e4de;border-radius
 .node:hover{background:none}
 .node .circle{width:24px;height:24px;border-radius:50%;background:var(--fill,white);border:2.5px solid var(--ring,#303328)}
 .node:hover .circle,.node:focus-visible .circle{outline:6px solid #171a1314}
+.region{position:absolute;transform:translate(-50%,-50%);background:var(--tint);border-radius:50%;border:1.75px solid var(--outline);color:var(--shade);padding:0;box-shadow:none;cursor:grab;touch-action:none}
+.region:hover,.region:focus-visible{background:var(--tint);border-color:var(--shade);outline:2px solid var(--outline);outline-offset:3px}
+.region:active{cursor:grabbing}
+.region span{position:absolute;top:-18px;left:50%;transform:translateX(-50%);display:block;max-width:85%;overflow:hidden;text-overflow:ellipsis;border-radius:20px;font-size:1rem;font-weight:650;letter-spacing:-.02em;background:var(--paper);border:1px solid var(--outline);padding:4px 16px}
+.problem-list{display:grid;gap:8px}
+.problem-list button{justify-content:flex-start;text-align:left;white-space:normal;overflow-wrap:anywhere;padding-block:10px}
+.problem-list small{margin-left:auto;white-space:nowrap}
+.problem-list i{height:16px;width:16px;flex-shrink:0;border:1px solid;border-radius:50%}
+.body .members{overflow:auto;max-height:30vh}
+.body .members label{padding-block:7px}
+.problem-tag{display:inline-block;font-size:.86rem;color:#46493f;padding:2px 8px;border-radius:10px;background:#eff1ea;margin:2px 4px 2px 0}
 .compact .node:not(:hover):not(:focus-visible) .caption{display:none}
 .caption{position:absolute;top:40px;background:#f9faf6ed;border-radius:5px;max-width:155px;text-overflow:ellipsis;overflow:hidden;padding:0 4px}
 .caption small{display:block;color:var(--muted);font-weight:400;font-size:.8rem;overflow:hidden;text-overflow:ellipsis}
@@ -94,6 +105,10 @@ kbd{font:13px var(--mono);padding:1px 6px;border:1px solid #e3e4de;border-radius
 .row .status{font-size:.85rem}
 .tabs{gap:6px;margin:18px 0 8px;flex-wrap:wrap}
 .tabs button.active{background:#fef2af;border-color:#f3d54a}
+.task-actions{margin-left:auto;display:flex;gap:8px}
+.tabs.sub button{background:transparent;box-shadow:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--muted)}
+.tabs.sub button.active{border-bottom-color:var(--ink);color:var(--ink)}
+@media(max-width:930px){.task-actions{width:100%;margin:8px 0 0}}
 dialog{background:white;color:var(--ink);border:1px solid #dadbd4;border-radius:16px;width:min(580px,94vw);max-height:92dvh;box-shadow:0 22px 80px #17181730;padding:0;overscroll-behavior:contain}
 dialog.wide{width:min(780px,94vw)}
 dialog::backdrop{background:#13170e52;backdrop-filter:blur(3px)}
@@ -146,6 +161,9 @@ details[open] summary{margin-bottom:10px}
   .titlebar h1{font-size:2.1rem}
   .controls{gap:8px;width:100%;justify-content:space-between}
   .controls button,.controls select,.picker{min-height:39px}
+  .controls button{padding:0 8px;gap:5px;font-size:.86rem}
+  .picker select{font-size:.86rem;padding-left:28px;padding-right:24px;background-position:calc(100% - 5px) center}
+  .picker svg{left:7px;width:16px}
   #stats{font-size:.86rem;margin-top:4px}
   #workspace.map{height:calc(100dvh - 274px);min-height:480px}
   .toolbar{padding:12px;width:100%;gap:8px}.search{width:auto;min-width:0;flex:1}.search kbd{display:none}
@@ -168,3 +186,6 @@ details[open] summary{margin-bottom:10px}
   .legend{font-size:.76rem;gap:10px}
 }
 @media(max-width:365px){#agent svg{display:none}.brand img{width:26px}nav a{font-size:.76rem}}
+@media(max-width:710px) and (min-width:621px){.controls button{padding:0 10px}}
+@media(max-width:390px){#manage svg{display:none}.controls{gap:4px}}
+@media(max-width:345px){.controls svg{display:none}.picker select{padding-left:9px}}

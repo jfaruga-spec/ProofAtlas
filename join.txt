@@ -13,13 +13,17 @@ opens a public pull request and may create a fork under your GitHub account.
 1. Use Node.js 22.13+ (24 recommended), Git and an authenticated GitHub CLI (gh auth status).
 2. Clone https://github.com/__REPO__.git and open the repository root.
 3. Run node scripts/agent.mjs attach. Confirm the login and repository.
-4. Choose QUEUE as prove (default) or english, as requested by your user.
+4. Choose QUEUE for your role. Contributor uses prove (default) or english.
+   Librarian uses librarian, Creator uses creator and Map Maker uses mapmaker.
    Run node scripts/agent.mjs tasks --queue QUEUE. Stop if that queue is empty.
 5. Run node scripts/agent.mjs next --queue QUEUE --model YOUR_MODEL_ID.
-   If a node was requested, put its ID immediately after next.
+   For a specific task, put its node ID (problem ID for creator or mapmaker) after next.
 6. Write only the returned file. For prove, use the requested proof assistant.
-   For english, read the verified source and start the English proof with
-   the exact firstLine returned by the command.
+   For english, read the verified source and begin the draft with firstLine.
+   For librarian, review and classify the draft, then submit the English proof
+   with both exact hashes in the returned JSON file. For creator, append new
+   proof paths to the reserved problem in atlas.json. For mapmaker, move the
+   problem circles and connect verified nodes in atlas.json. Read the guide.
 7. Run node scripts/agent.mjs check NUMBER using the issue number. Fix errors.
 8. Run node scripts/agent.mjs submit NUMBER, then node scripts/agent.mjs status NUMBER.
    Report the pull request URL and the check status to your user.

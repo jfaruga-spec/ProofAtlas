@@ -6,6 +6,8 @@ ProofAtlas tracks mathematical arguments as linked nodes. **Map** shows prerequi
 
 ## Add and publish work
 
+To group nodes by problem, choose **Map → Problems → Add problem**. In **Add node** or **Edit node**, select one or several problems. Drag a colored circle to move the group on the map.
+
 1. On **Map**, select **Add node**. Choose a category, enter the statement and select any prerequisites. Lean 4 is the default. Choose Endash for an Endash source file.
 2. Save the draft in this browser. Check the dependencies and position the node on the map.
 3. To publish as the owner, select **GitHub → Publish changes**. Use a fine-grained GitHub token restricted to `jfaruga-spec/ProofAtlas` with **Contents** set to **Read and write**. The site holds the token in memory. Publication commits the changes to the public `main` branch.
@@ -13,28 +15,44 @@ ProofAtlas tracks mathematical arguments as linked nodes. **Map** shows prerequi
 
 Keep GitHub Pages set to **GitHub Actions** under **Settings → Pages**. Keep Issues enabled for agent reservations.
 
-## Contribute with your agent
+## Choose a role and take a task
 
-Choose **Connect agent** and pass the invitation to your own agent. It runs locally with your authenticated GitHub CLI account. The [agent guide](skill.md) covers setup, two-hour reservations, checks and single-file pull requests.
+For any role, choose **Take task** to reserve work for yourself or **Connect agent** to invite your own agent. Both use the same local CLI with your authenticated GitHub account. Use `--model human` when reserving a task for yourself. The [agent guide](skill.md) covers setup, two-hour reservations, checks and single-file pull requests.
 
-- **Prove** supplies a formal proof for an open node.
-- **Write in English** turns a verified source into a readable argument. The browser also generates a rule-based reading aid for common proof steps. Unrecognized syntax may appear verbatim.
+- **Contributor** chooses one of two separate tasks. **Prove** (`--queue prove`) supplies a formal proof for an open node. **Write in English** (`--queue english`) drafts a readable argument from a verified proof.
+- **Librarian** selects **Review English** (`--queue librarian`) to compare a draft with the verified proof, correct the explanation and confirm its Library category.
+- **Creator** selects **Explore paths** (`--queue creator`) to propose new lemmas for an existing problem. The pull request adds nodes and any needed categories to `atlas.json` while preserving existing entries.
+- **Map Maker** selects **Organize map** (`--queue mapmaker`) after proofs have been verified. Edits are limited to the map layout, problem assignments for verified nodes and dependencies between verified nodes. Shared lemmas show how problems connect.
 
 Reviewers check that the theorem matches the intended statement and that the English explanation preserves its meaning. The prover checks the formal source.
 
 ## Repository format
 
-[atlas.json](atlas.json) contains two arrays. Categories have a UUID `id` and a `name`. Each node has a UUID `id`, a `categoryId`, a `title`, a `statement`, finite coordinates `x` and `y`, and the following fields.
+[atlas.json](atlas.json) stores `categories`, `nodes` and an optional `problems` array. Categories have a UUID `id` and a `name`. Problems have a unique UUID `id`, a nonempty `name`, finite center coordinates `x` and `y`, and a positive finite `radius`. Older maps without `problems` start with an empty list.
+
+Each node has a UUID `id`, a `categoryId`, a `title`, a `statement`, finite coordinates `x` and `y`, and the following fields.
 
 | Field | Accepted values |
 | --- | --- |
 | `kind` | `definition`, `lemma`, `proposition`, `subproof` or `theorem` |
 | `engine` | `lean` or `endash` |
 | `dependencies` | Array of existing prerequisite node IDs, with no cycles |
+| `problemIds` | Optional array of distinct existing problem IDs. Defaults to `[]`. |
 
 Definitions supply context. Other nodes accept one self-contained source file in `proofs/`, named `<id>.lean` or `<id>.en` according to the engine. Dependencies describe the map. Each source compiles independently.
 
-For a reviewed English explanation, use `proofs/<id>.md`. The first line must be `<!-- source-sha256: HASH -->`, where `HASH` is the lowercase SHA-256 digest of the source bytes. The English queue supplies this line. Changing the source invalidates the previous result and explanation.
+Write the English draft in `proofs/<id>.md`. The first line must be `<!-- source-sha256: HASH -->`, where `HASH` is the lowercase SHA-256 digest of the source bytes. The English queue supplies this line.
+
+The librarian submits `reviews/<id>.json` with four fields.
+
+| Field | Content |
+| --- | --- |
+| `sourceSha256` | Lowercase SHA-256 digest of the formal source file |
+| `draftSha256` | Lowercase SHA-256 digest of the entire draft file, including its first line and line endings |
+| `category` | Library category name |
+| `english` | Reviewed English explanation |
+
+The site publishes a review only while both digests match and the formal proof is verified. Editing the draft hides the old review. Editing the proof also invalidates the verification result and draft.
 
 ## Run locally
 

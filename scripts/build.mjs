@@ -8,7 +8,10 @@ const repo = process.env.GITHUB_REPOSITORY || 'jfaruga-spec/ProofAtlas'
 const [owner, name] = repo.split('/')
 const base = 'https://' + owner.toLowerCase() + '.github.io/' + name
 const read = path => readFileSync(path, 'utf8')
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const atlas = JSON.parse(read('atlas.json'))
+if (atlas.problems === undefined) atlas.problems = []
+if (!Array.isArray(atlas.problems)) throw Error('Expected an array of problems')
 const report = existsSync('verification.json')
   ? JSON.parse(read('verification.json')) : { results: {} }
 let commit = process.env.GITHUB_SHA || ''
@@ -25,8 +28,21 @@ if (byId.size !== atlas.nodes.length || categories.size !== atlas.categories.len
 for (const [id, title] of categories) {
   if (!uuid.test(id) || !title?.trim()) throw Error('Invalid category')
 }
+const problemIds = new Set()
+for (const problem of atlas.problems) {
+  const { id, name, x, y, radius } = problem ?? {}
+  if (typeof id !== 'string' || !uuid.test(id) || typeof name !== 'string' || !name.trim()
+      || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(radius) || radius <= 0) {
+    throw Error('Invalid problem ' + id)
+  }
+  if (problemIds.has(id)) throw Error('Duplicate problem ID ' + id)
+  problemIds.add(id)
+}
 const sources = {}
 const english = {}
+const draftHashes = {}
+const reviews = {}
+const trackedTexts = []
 const permitted = new Set(['.gitkeep'])
 const complete = new Set()
 function visit(node, path = new Set()) {
@@ -48,22 +64,29 @@ for (const node of atlas.nodes) {
       || !['lemma','theorem','subproof','definition','proposition'].includes(kind)) {
     throw Error('Invalid node ' + id)
   }
+  if (node.problemIds === undefined) node.problemIds = []
+  if (!Array.isArray(node.problemIds) || new Set(node.problemIds).size !== node.problemIds.length
+      || node.problemIds.some(problemId => !problemIds.has(problemId))) {
+    throw Error('Invalid problem IDs for node ' + id)
+  }
   visit(node)
   if (kind === 'definition') continue
   const proof = id + (engine === 'lean' ? '.lean' : '.en')
   permitted.add(proof)
   permitted.add(id + '.md')
   if (!existsSync('proofs/' + proof)) continue
-  const source = read('proofs/' + proof)
-  sources[id] = source
-  const hash = createHash('sha256').update(source).digest('hex')
+  const source = readFileSync('proofs/' + proof)
+  sources[id] = source.toString('utf8')
+  const hash = sha256(source)
   const result = report.results[id]
   if (result?.sha256 !== hash || result?.engine !== engine) delete report.results[id]
   if (existsSync('proofs/' + id + '.md')) {
-    const [header, ...lines] = read('proofs/' + id + '.md').split(/\r?\n/)
+    const draft = readFileSync('proofs/' + id + '.md')
+    const [header, ...lines] = draft.toString('utf8').split(/\r?\n/)
     const body = lines.join('\n').trim()
     if (header === '<!-- source-sha256: ' + hash + ' -->' && body && report.results[id]?.status === 'verified') {
       english[id] = body
+      draftHashes[id] = sha256(draft)
     } else if (process.env.GITHUB_EVENT_NAME === 'pull_request' && header === '<!-- source-sha256: ' + hash + ' -->' && !body) {
       throw Error('Empty English explanation for ' + id)
     }
@@ -71,6 +94,28 @@ for (const node of atlas.nodes) {
 }
 if (existsSync('proofs')) for (const file of readdirSync('proofs')) {
   if (!permitted.has(file) || !lstatSync('proofs/' + file).isFile()) throw Error('Unlinked file in proofs/ ' + file)
+  if (file.endsWith('.md')) trackedTexts.push('proofs/' + file)
+}
+const digestPattern = /^[a-f0-9]{64}$/
+if (existsSync('reviews')) for (const file of readdirSync('reviews')) {
+  if (file === '.gitkeep') continue
+  const id = file.slice(0, -5)
+  const path = 'reviews/' + file
+  if (!file.endsWith('.json') || !permitted.has(id + '.md') || !lstatSync(path).isFile()) {
+    throw Error('Unlinked review file ' + file)
+  }
+  trackedTexts.push(path)
+  const { sourceSha256, draftSha256, category, english: text } = JSON.parse(read(path)) ?? {}
+  if (typeof sourceSha256 !== 'string' || !digestPattern.test(sourceSha256)
+      || typeof draftSha256 !== 'string' || !digestPattern.test(draftSha256)
+      || typeof category !== 'string' || !category.trim() || typeof text !== 'string' || !text.trim()) {
+    throw Error('Invalid library review for ' + id)
+  }
+  // Only current, verified drafts have a draft hash. Preserve the exact bytes
+  // of the metadata line and line endings when matching a librarian's review.
+  if (draftHashes[id] === draftSha256 && report.results[id]?.sha256 === sourceSha256) {
+    reviews[id] = { sourceSha256, draftSha256, category: category.trim(), english: text.trim() }
+  }
 }
 mkdirSync('dist', { recursive: true })
 cpSync('web', 'dist', { recursive: true })
@@ -79,5 +124,8 @@ for (const file of ['join.txt','skill.md']) {
 }
 writeFileSync('dist/.nojekyll', '')
 writeFileSync('dist/verification.json', JSON.stringify(report))
-writeFileSync('dist/data.json', JSON.stringify({ repo, base, commit, atlas, sources, english, results: report.results }))
+writeFileSync('dist/data.json', JSON.stringify({
+  repo, base, commit, atlas, sources, english, draftHashes, reviews,
+  trackedTexts: trackedTexts.sort(), results: report.results
+}))
 console.log('Built ' + atlas.nodes.length + ' nodes for ' + repo)

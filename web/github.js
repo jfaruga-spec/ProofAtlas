@@ -2,14 +2,9 @@ export const sourcePath = node => 'proofs/' + node.id + (node.engine === 'endash
 const endpoint = repo => 'https://api.github.com/repos/' + repo
 
 export async function snapshots() {
-  const local = await fetch('./data.json', {cache:'no-store'}).then(res => res.json())
-  if (location.hostname.endsWith('.chatgpt.site')) {
-    try {
-      const current = await fetch(local.base + '/data.json', {cache:'no-store',signal:AbortSignal.timeout(6000)}).then(res => res.json())
-      if (current.repo === local.repo) return current
-    } catch { /* The bundled snapshot stays available offline. */ }
-  }
-  return local
+  const response = await fetch('./data.json', {cache:'no-store'})
+  if (!response.ok) throw Error('Could not load the proof map.')
+  return response.json()
 }
 
 function files(data) {
@@ -33,6 +28,13 @@ export function changes(previous, draft) {
   }
   for (const path of before.keys()) {
     if (!after.has(path)) tree.push({path, mode:'100644',type:'blob',sha:null})
+  }
+  const stillPresent = new Set(draft.atlas.nodes.filter(n => n.kind !== 'definition' && draft.sources[n.id]).map(n => n.id))
+  for (const path of previous.trackedTexts || []) {
+    const id = path.match(/^(?:proofs|reviews)\/([a-f0-9-]+)\.(?:md|json)$/i)?.[1]
+    if (!id || tree.some(change => change.path === path)) continue
+    const replaced = previous.sources[id] !== draft.sources[id] || previous.english[id] !== draft.english[id]
+    if (!stillPresent.has(id) || replaced) tree.push({path, mode:'100644', type:'blob', sha:null})
   }
   return tree
 }
@@ -69,10 +71,10 @@ export async function reservations(repo) {
       for (const row of rows) {
         if (kind === 'issues') {
           if (row.pull_request || !/^ProofAtlas reservation\r?\n/.test(row.body)) continue
-          const match = row.title.match(/^ProofAtlas lease (prove|english) ([\da-f-]+)$/i)
+          const match = row.title.match(/^ProofAtlas lease (prove|english|librarian|creator|mapmaker) ([\da-f-]+)$/i)
           if (match && Date.parse(row.created_at)+7200000 > Date.now()) active.set(match[1]+'/'+match[2],'Reserved')
         } else {
-          const key = row.head.ref.match(/^proofatlas\/((prove|english)\/[\da-f-]+)-\d+$/i)?.[1]
+          const key = row.head.ref.match(/^proofatlas\/((prove|english|librarian|creator|mapmaker)\/[\da-f-]+)-\d+$/i)?.[1]
           if (key) active.set(key,'In review')
         }
       }

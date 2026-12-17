@@ -3,6 +3,8 @@ const canvas = $('#canvas')
 let scale = 1
 let offset = {x: 0, y: 0}
 let visible = []
+let regions = []
+let updateProblem
 let drag
 let moved = false
 let updateNode
@@ -29,7 +31,7 @@ export function fit() {
   const c = center()
   scale = 1
   offset = {x:0, y:0}
-  if (visible.length) {
+  if (visible.length || regions.length) {
     let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity
     for (const n of visible) {
       left = Math.min(left,n.x)
@@ -37,18 +39,30 @@ export function fit() {
       top = Math.min(top,n.y)
       bottom = Math.max(bottom,n.y)
     }
-    scale = Math.max(.005, Math.min(1, (2*c.x-40)/(right-left+170), (2*c.y-180)/(bottom-top+160)))
-    offset = {x:-(left+right)*scale/2, y:-(top+bottom+48)*scale/2}
+    left -= 85
+    right += 85
+    top -= 36
+    bottom += 90
+    for (const p of regions) {
+      left = Math.min(left,p.x-p.radius)
+      right = Math.max(right,p.x+p.radius)
+      bottom = Math.max(bottom,p.y+p.radius)
+      top = Math.min(top,p.y-p.radius-26)
+    }
+    scale = Math.max(.005, Math.min(1, (2*c.x-38)/(right-left), (2*c.y-182)/(bottom-top)))
+    offset = {x:-(left+right)*scale/2, y:-(top+bottom)*scale/2}
   }
   transform()
 }
 
-export function locationFor(nodes) {
+export function locationFor(nodes, problems = []) {
   const occupied = new Set(nodes.map(n => Math.round(n.x/186)+','+Math.round(n.y/166)))
   for (let radius = 0; ; radius++) {
     for (let x = -radius; x <= radius; x++) {
       for (let y = -radius; y <= radius; y++) {
-        if (Math.max(Math.abs(x),Math.abs(y)) === radius && !occupied.has(x+','+y)) return {x:x*186,y:y*166}
+        if (Math.max(Math.abs(x),Math.abs(y)) !== radius || occupied.has(x+','+y)) continue
+        if (problems.some(p => Math.hypot(x*186-p.x,y*166-p.y)<p.radius+65)) continue
+        return {x:x*186,y:y*166}
       }
     }
   }
@@ -70,8 +84,34 @@ function lines() {
   $('#edges').innerHTML = edges.join('')
 }
 
-export function draw(nodes, label, open, onMove) {
+export function problemHue(index) {
+  return [43,203,153,279,13,326][index % 6]
+}
+
+export function draw(nodes, label, open, onMove, problems, editProblem, onMoveProblem) {
   updateNode = onMove
+  updateProblem = onMoveProblem
+  regions = problems
+  const circles = problems.map(p => {
+    const region = document.createElement('button')
+    region.className = 'region'
+    region.dataset.id = p.id
+    region.style.left = p.x + 'px'
+    region.style.top = p.y + 'px'
+    region.style.width = region.style.height = p.radius*2 + 'px'
+    region.style.setProperty('--tint','hsl('+p.hue+' 86% 60% / .14)')
+    region.style.setProperty('--outline','hsl('+p.hue+' 63% 45% / .7)')
+    region.style.setProperty('--shade','hsl('+p.hue+' 77% 23%)')
+    const tag = document.createElement('span')
+    tag.textContent = p.name
+    region.append(tag)
+    region.title = p.name + ' · Drag to move or click to edit'
+    region.onclick = event => {
+      if (!moved || event.detail === 0) editProblem(p.id)
+    }
+    return region
+  })
+  $('#regions').replaceChildren(...circles)
   visible = nodes
   const fragment = document.createDocumentFragment()
   for (const n of nodes) {
@@ -105,15 +145,19 @@ canvas.onpointerdown = event => {
   if (event.button !== 0) return
   const point = local(event)
   pointers.set(event.pointerId, point)
-  const target = event.target.closest('.node')
-  const node = visible.find(item => item.id === target?.dataset.id)
+  const target = event.target.closest('.node,.region')
+  const problem = target?.classList.contains('region')
+  const node = (problem ? regions : visible).find(item => item.id === target?.dataset.id)
   ;(target || canvas).setPointerCapture(event.pointerId)
   moved = false
   if (pointers.size > 1) {
     drag = { distance:separation(), scale }
     moved = true
   } else {
-    drag = {point, target, node, origin:{...(node || offset)}}
+    const members = problem ? visible.filter(n => n.problemIds.includes(node.id)).map(n => ({
+      n, x:n.x, y:n.y, element:$('#nodes [data-id="'+n.id+'"]')
+    })) : []
+    drag = {point, target, node, problem, members, origin:{...(node || offset)}}
   }
 }
 canvas.onpointermove = event => {
@@ -133,6 +177,13 @@ canvas.onpointermove = event => {
     drag.node.y = Math.round(drag.origin.y+dy/scale)
     drag.target.style.left = drag.node.x + 'px'
     drag.target.style.top = drag.node.y + 'px'
+    for (const item of drag.members) {
+      const factor = scale * item.n.problemIds.length
+      item.n.x = Math.round(item.x + dx/factor)
+      item.n.y = Math.round(item.y + dy/factor)
+      item.element.style.left = item.n.x + 'px'
+      item.element.style.top = item.n.y + 'px'
+    }
     lines()
   } else {
     offset = {x:drag.origin.x+dx,y:drag.origin.y+dy}
@@ -141,7 +192,10 @@ canvas.onpointermove = event => {
 }
 canvas.onpointercancel = canvas.onpointerup = event => {
   pointers.delete(event.pointerId)
-  if (moved && drag?.node) updateNode(drag.node)
+  if (moved && drag?.node) {
+    if (drag.problem) updateProblem(drag.node)
+    else updateNode(drag.node)
+  }
   if (!pointers.size) drag = null
 }
 canvas.addEventListener('wheel', event => {

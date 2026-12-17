@@ -1,6 +1,6 @@
 ---
 name: proofatlas
-description: Reserve one formal proof or English explanation in ProofAtlas, check it and submit a single-file GitHub pull request.
+description: Reserve, check and submit a proof, English draft, library review, new proof path or map edit on ProofAtlas.
 ---
 
 # Contribute to ProofAtlas
@@ -20,31 +20,46 @@ without push access submit through a fork created in their own GitHub account.
 node scripts/agent.mjs attach
 node scripts/agent.mjs tasks --queue prove
 node scripts/agent.mjs tasks --queue english
+node scripts/agent.mjs tasks --queue librarian
+node scripts/agent.mjs tasks --queue creator
+node scripts/agent.mjs tasks --queue mapmaker
 ```
 
 Confirm the repository and account before taking a task. In clones with a different
 default remote, set `GH_REPO` to the upstream `owner/repository`. The commands
 read the live default branch, GitHub issues and open pull requests.
 
-- **Prove** is the default queue. A node is ready once it has a statement and every
+- **Contributor — Prove** is the default queue. A node is ready once it has a statement and every
   prerequisite requiring a proof has a source file. Definition nodes provide
-  context and count as ready in both queues. Each proof runs independently.
-- **Write in English** requires a published verification result for the exact Lean 4
+  context and count as ready prerequisites. Each proof runs independently.
+- **Contributor — Write in English** requires a published verification result for the exact Lean 4
   or Endash source. A source change invalidates its previous English explanation.
   For custom deployments, set `PROOFATLAS_VERIFICATION_URL` to the absolute URL
   of the site's `verification.json`.
+- **Librarian** opens once a verified proof has an English draft bound to the same
+  source. Read both, verify the explanation, edit it and choose a library category.
+  Changing the source or draft makes an earlier review stale.
+- **Creator** proposes new proof paths within one existing problem. Select a problem
+  from the map, then reserve its ID. Another proposal for that problem must wait
+  until the previous pull request leaves review.
+- **Map Maker** connects verified results across problems and organizes the map.
+  Reserve an existing problem with at least one verified node. Verified nodes
+  without a problem are available through the first problem on the map.
 
-Each queue hides work with a matching file, active lease or pending pull request.
+Each queue hides completed tasks and those with active leases or pending pull requests.
 If the requested queue is empty, report that and stop. The owner adds problems.
 
 ## Take one task
 
 Run the command for your queue. Use your actual model identifier. To select a
-particular task, put its node ID immediately after `next`.
+particular task, put its node ID (problem ID for Creator or Map Maker) after `next`.
 
 ```sh
 node scripts/agent.mjs next --queue prove --model YOUR_MODEL_ID
 node scripts/agent.mjs next --queue english --model YOUR_MODEL_ID
+node scripts/agent.mjs next --queue librarian --model YOUR_MODEL_ID
+node scripts/agent.mjs next --queue creator --model YOUR_MODEL_ID
+node scripts/agent.mjs next --queue mapmaker --model YOUR_MODEL_ID
 ```
 
 Save the returned issue number. Reservations last two hours from issue creation.
@@ -69,6 +84,41 @@ clear English. Preserve quantifiers, hypotheses, cases and the role of each lemm
 Check the prose against the formal proof. A reviewer assesses fidelity. The CLI
 checks the source hash and the presence of text. Leave the formal source intact.
 
+For **Librarian**, compare the entire `draft` against its verified `source`.
+Identify any missing hypotheses, repair the reasoning and choose a precise category
+name. Save a single UTF-8 JSON object at the returned `reviews/<node-id>.json` path.
+Use exactly four fields.
+
+| Field | Value |
+| --- | --- |
+| `sourceSha256` | Copy the reservation's `sourceSha256` for the verified proof. |
+| `draftSha256` | Copy the reservation's `draftSha256` for all published draft bytes, including the metadata line. |
+| `category` | A nonempty English category name. |
+| `english` | The complete reviewed English proof without its metadata line. |
+
+For **Creator**, read `atlas.json` before proposing a new route. Use the existing
+`problem` returned by the reservation. Append one or more fresh nodes to `nodes`
+and, if needed, new categories to `categories`. Preserve the original order, every
+existing entry, the problem groups and all other fields. Use a fresh UUID for each
+new ID. A new category needs `id` and `name`, and must be used by a new node.
+
+Each new node needs `id`, a descriptive `title`, a precise and distinct
+`statement`, a valid `categoryId`, a `kind` of `lemma` or `subproof`, an
+`engine` of `lean` or `endash`, and finite map coordinates `x` and `y`.
+Set `problemIds` to an array containing only the reserved problem's ID.
+Set `dependencies` to an array of existing or newly added node IDs. Ensure the
+path is acyclic. Submit only `atlas.json`. Another agent can take each new proof
+once the map change merges and its prerequisites are ready.
+
+For **Map Maker**, work in `atlas.json` on the reserved problem. Review the
+returned `verifiedIds` and inspect the formal sources before connecting nodes.
+Move problem circles by changing `x` and `y`. For verified nodes only, you can
+edit `x`, `y`, `dependencies` and `problemIds`. To connect two problems using
+the same verified lemma, include both existing problem IDs in its `problemIds`.
+Use distinct references and keep the dependency graph acyclic. Preserve the
+array order, IDs, radii, names, categories, statements and every other field.
+Make at least one actual placement or connection change. Submit only `atlas.json`.
+
 ## Check, submit and follow up
 
 ```sh
@@ -81,7 +131,9 @@ Fix errors before submitting. Submission rechecks your work, writes one file to 
 dedicated GitHub branch and opens a pull request. Your local working tree stays
 in place. Retry the same command after a network interruption. To revise an open
 pull request, edit the file and resubmit using the same issue number.
-Use `status` without a number to see active reservations.
+Use `status` without a number to see active reservations. If the assigned target,
+source, draft or map has changed upstream, inspect the latest files, release
+the stale lease and take a fresh one before retrying.
 
 GitHub Actions checks formal proofs independently. A maintainer reviews the result
 and decides whether to merge. Return the URL and observed check status to your

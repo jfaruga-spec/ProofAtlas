@@ -27,6 +27,7 @@
     <div class="titlebar">
       <div><h1>Proof map</h1><p id="stats" aria-live="polite"></p></div>
       <div class="controls">
+        <button id="manage"><i data-icon="problems"></i>Problems</button>
         <label class="picker" title="Default verifier"><i data-icon="engine"></i><select id="engine" aria-label="Default verifier"><option value="lean">Lean 4</option><option value="endash">Endash</option></select></label>
         <button id="new" class="yellow"><i data-icon="plus"></i>Add node</button>
       </div>
@@ -36,13 +37,14 @@
         <label class="search"><i data-icon="search"></i><input id="query" type="search" aria-label="Search nodes" placeholder="Search nodes…" autocomplete="off"><kbd>/</kbd></label>
         <button id="filters" aria-expanded="false"><i data-icon="filter"></i><span>Filters</span></button>
         <div class="filter-menu" hidden>
+          <label>Problem<select id="problemFilter"></select></label>
           <label>Category<select id="category"></select></label>
           <label>Status<select id="status"><option value="">All statuses</option><option value="open">Open</option><option value="pending">Pending</option><option value="verified">Verified</option><option value="failed">Failed</option></select></label>
           <button id="clear" class="plain">Clear filters</button>
         </div>
       </div>
       <div id="canvas" tabindex="0" aria-label="Interactive proof map">
-        <div id="plane"><svg id="edges" aria-hidden="true"></svg><div id="nodes"></div></div>
+        <div id="plane"><div id="regions"></div><svg id="edges" aria-hidden="true"></svg><div id="nodes"></div></div>
       </div>
       <div id="listing" hidden></div>
       <div id="empty" hidden></div>
