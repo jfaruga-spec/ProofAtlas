@@ -211,4 +211,5 @@ $('#fullscreen').onclick = () => {
   $('#fullscreen').title = expanded ? 'Exit expanded view' : 'Expand map'
   $('#fullscreen').setAttribute('aria-label',$('#fullscreen').title)
 }
-new ResizeObserver(transform).observe(canvas)
+if (typeof ResizeObserver === 'function') new ResizeObserver(transform).observe(canvas)
+else window.addEventListener('resize',transform)

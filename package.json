@@ -7,5 +7,10 @@
     "start": "node scripts/serve.mjs",
     "verify": "node scripts/verify.mjs"
   },
-  "engines": { "node": ">=22" }
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
 }

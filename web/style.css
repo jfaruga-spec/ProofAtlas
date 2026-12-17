@@ -142,10 +142,16 @@ details[open] summary{margin-bottom:10px}
 .left{margin-right:auto}
 .danger{color:#b53727}
 #toast{pointer-events:none;position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:9px;padding:12px 18px;font-size:.92rem;z-index:8;max-width:94vw;width:max-content}
-@media(max-width:1030px){
+#storageNote,#startup{padding:10px 4%;background:#fff8cc;font-size:.925rem}
+#startup{animation:delayNotice .9s step-end}
+@keyframes delayNotice{from{visibility:hidden}to{visibility:visible}}
+.open-problem{display:flex;align-items:center;justify-content:space-between;gap:22px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:24px 12px;box-shadow:none;white-space:normal;overflow-wrap:anywhere;font-size:1.08rem}
+.open-problem small{display:block;margin-top:5px;font-size:.96rem;white-space:pre-wrap}
+.progress-label{font-size:.875rem;flex-shrink:0;color:var(--muted);font-weight:400}
+@media(max-width:1180px){
   header{gap:26px;padding:0 3%}nav{gap:20px}.actions{gap:6px}#github span{display:none}nav a{font-size:.9rem;gap:6px}
 }
-@media(max-width:880px){
+@media(max-width:970px){
   header{height:110px;flex-wrap:wrap;gap:0;padding:10px 4% 0}
   .brand{font-size:1.57rem}.brand img{width:32px;height:32px}
   nav{order:3;width:100%;justify-content:space-between;height:48px;gap:8px}nav a{font-size:.88rem}
@@ -155,7 +161,9 @@ details[open] summary{margin-bottom:10px}
   .zoom{right:14px}.row{grid-template-columns:1fr 94px 94px}.row .type{display:none}
 }
 @media(max-width:620px){
-  header{height:100px}.actions button{min-height:36px;padding:0 10px;font-size:.84rem}
+  .open-problem{align-items:flex-start;flex-direction:column;gap:6px;padding:18px 4px}
+  nav svg{display:none}
+  header{height:100px}.actions button,.actions .button{min-height:36px;padding:0 10px;font-size:.84rem}
   nav a{font-size:.82rem}nav{height:42px}
   .titlebar{padding:20px 0;flex-wrap:wrap;gap:16px}
   .titlebar h1{font-size:2.1rem}
@@ -185,7 +193,7 @@ details[open] summary{margin-bottom:10px}
   #github{padding:0 6px}
   .legend{font-size:.76rem;gap:10px}
 }
-@media(max-width:365px){#agent svg{display:none}.brand img{width:26px}nav a{font-size:.76rem}}
+@media(max-width:365px){#agent svg{display:none}.brand img{width:26px}nav a{font-size:.73rem}nav{gap:4px}}
 @media(max-width:710px) and (min-width:621px){.controls button{padding:0 10px}}
 @media(max-width:390px){#manage svg{display:none}.controls{gap:4px}}
 @media(max-width:345px){.controls svg{display:none}.picker select{padding-left:9px}}

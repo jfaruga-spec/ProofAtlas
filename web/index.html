@@ -14,20 +14,24 @@
     <a class="brand" href="#map"><img src="./mark.svg" width="38" height="38" alt="">ProofAtlas</a>
     <nav aria-label="Workspace">
       <a href="#map" data-view="map"><i data-icon="map"></i>Map</a>
+      <a href="#problems" data-view="problems"><i data-icon="problems"></i>Problems</a>
       <a href="#tasks" data-view="tasks"><i data-icon="tasks"></i>Tasks</a>
       <a href="#repository" data-view="repository"><i data-icon="repo"></i>Repository</a>
       <a href="#library" data-view="library"><i data-icon="book"></i>Library</a>
     </nav>
     <div class="actions">
       <button id="github" class="plain" aria-label="GitHub" title="GitHub"><i data-icon="github"></i><span>GitHub</span><b hidden></b></button>
-      <button id="agent" class="dark"><i data-icon="agent"></i>Connect agent</button>
+      <a id="agent" class="dark button" href="./join.txt"><i data-icon="agent"></i>Connect agent</a>
     </div>
   </header>
+  <p id="startup" role="status">If the workspace does not open, <a href="?refresh=1">reload the latest version</a> or <a href="./join.txt">open the agent instructions</a>.</p>
+  <p id="storageNote" role="status" hidden>Drafts are temporary in this browser. Publish or download your changes before leaving.</p>
   <main>
     <div class="titlebar">
       <div><h1>Proof map</h1><p id="stats" aria-live="polite"></p></div>
       <div class="controls">
-        <button id="manage"><i data-icon="problems"></i>Problems</button>
+        <button id="newProblem" class="yellow" hidden><i data-icon="plus"></i>Add problem</button>
+        <button id="manage" title="Manage problem circles"><i data-icon="problems"></i>Circles</button>
         <label class="picker" title="Default verifier"><i data-icon="engine"></i><select id="engine" aria-label="Default verifier"><option value="lean">Lean 4</option><option value="endash">Endash</option></select></label>
         <button id="new" class="yellow"><i data-icon="plus"></i>Add node</button>
       </div>

@@ -6,7 +6,9 @@ ProofAtlas tracks mathematical arguments as linked nodes. **Map** shows prerequi
 
 ## Add and publish work
 
-To group nodes by problem, choose **Map → Problems → Add problem**. In **Add node** or **Edit node**, select one or several problems. Drag a colored circle to move the group on the map.
+The **Problems** tab lists open problems. Select **Add problem** to give a problem a name and an optional statement. On **Map**, use **Add node** or **Edit node** to assign a node to one or more problems. Drag a colored circle to move its group.
+
+To mark what counts as a solution, edit the problem and select one of its proof nodes as the goal. The problem leaves the open list once that goal has a verified proof. Linking an already verified goal also resolves the problem. Without a goal, the problem stays open.
 
 1. On **Map**, select **Add node**. Choose a category, enter the statement and select any prerequisites. Lean 4 is the default. Choose Endash for an Endash source file.
 2. Save the draft in this browser. Check the dependencies and position the node on the map.
@@ -29,6 +31,8 @@ Reviewers check that the theorem matches the intended statement and that the Eng
 ## Repository format
 
 [atlas.json](atlas.json) stores `categories`, `nodes` and an optional `problems` array. Categories have a UUID `id` and a `name`. Problems have a unique UUID `id`, a nonempty `name`, finite center coordinates `x` and `y`, and a positive finite `radius`. Older maps without `problems` start with an empty list.
+
+A problem may include a string `statement` and a `goalId`. The goal must identify an existing proof node whose `problemIds` include this problem. Definitions cannot serve as goals. Omit `goalId` until a goal is selected.
 
 Each node has a UUID `id`, a `categoryId`, a `title`, a `statement`, finite coordinates `x` and `y`, and the following fields.
 
@@ -56,7 +60,7 @@ The site publishes a review only while both digests match and the formal proof i
 
 ## Run locally
 
-Use Node.js 22.13 or newer. From the repository root, run `node scripts/serve.mjs` to build and preview at [localhost:4173](http://127.0.0.1:4173). Run `node scripts/build.mjs` for a static build.
+Use Node.js 22.13 or newer. From the repository root, run `npm ci --ignore-scripts` to install the pinned bundler, then `node scripts/serve.mjs` to build and preview at [localhost:4173](http://127.0.0.1:4173). Run `node scripts/build.mjs` for a static build.
 
 For Lean, install [elan](https://github.com/leanprover/elan) and the version in [lean-toolchain](lean-toolchain). For Endash, install the locked packages once.
 

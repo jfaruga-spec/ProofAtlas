@@ -1,3 +1,4 @@
+import { buildSync } from 'esbuild'
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, lstatSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -30,8 +31,9 @@ for (const [id, title] of categories) {
 }
 const problemIds = new Set()
 for (const problem of atlas.problems) {
-  const { id, name, x, y, radius } = problem ?? {}
+  const { id, name, statement, x, y, radius } = problem ?? {}
   if (typeof id !== 'string' || !uuid.test(id) || typeof name !== 'string' || !name.trim()
+      || (statement !== undefined && typeof statement !== 'string')
       || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(radius) || radius <= 0) {
     throw Error('Invalid problem ' + id)
   }
@@ -92,6 +94,13 @@ for (const node of atlas.nodes) {
     }
   }
 }
+for (const { id, goalId } of atlas.problems) {
+  if (goalId === undefined) continue
+  const goal = byId.get(goalId)
+  if (!goal || goal.kind === 'definition' || !goal.problemIds.includes(id)) {
+    throw Error('Problem ' + id + ' must link to a proof node in that problem')
+  }
+}
 if (existsSync('proofs')) for (const file of readdirSync('proofs')) {
   if (!permitted.has(file) || !lstatSync('proofs/' + file).isFile()) throw Error('Unlinked file in proofs/ ' + file)
   if (file.endsWith('.md')) trackedTexts.push('proofs/' + file)
@@ -124,8 +133,28 @@ for (const file of ['join.txt','skill.md']) {
 }
 writeFileSync('dist/.nojekyll', '')
 writeFileSync('dist/verification.json', JSON.stringify(report))
-writeFileSync('dist/data.json', JSON.stringify({
+const snapshot = JSON.stringify({
   repo, base, commit, atlas, sources, english, draftHashes, reviews,
   trackedTexts: trackedTexts.sort(), results: report.results
-}))
+})
+writeFileSync('dist/data.json', snapshot)
+
+// Ship the matching interface and initial data in the same response. Older
+// cached modules or unavailable storage must not block the first interaction.
+const bundle = buildSync({
+  entryPoints: ['web/app.js'],
+  bundle: true,
+  format: 'iife',
+  target: 'es2020',
+  write: false
+}).outputFiles[0].text
+const html = read('web/index.html')
+  .replace('<link rel="stylesheet" href="./style.css">', () => '<style>' + read('web/style.css') + '</style>')
+  .replace('<script type="module" src="./app.js"></script>', '')
+  .replace('</body>', () => [
+    '<script type="application/json" id="initialData">' + snapshot.replaceAll('<', '\\u003c') + '</script>',
+    '<script>' + bundle + '</script>',
+    '</body>'
+  ].join('\n'))
+writeFileSync('dist/index.html', html)
 console.log('Built ' + atlas.nodes.length + ' nodes for ' + repo)

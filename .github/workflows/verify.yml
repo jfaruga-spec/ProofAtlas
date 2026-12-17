@@ -54,6 +54,9 @@ jobs:
             -v "$RUNNER_TEMP/lean:/lean:ro" -e LEAN_BIN=/lean/bin/lean \
             node:24-bookworm node scripts/verify.mjs --report > verification.json
 
+      - name: Install the pinned site bundler
+        run: npm ci --ignore-scripts --include=dev
+
       - name: Build the site with fresh results
         run: node scripts/build.mjs
 

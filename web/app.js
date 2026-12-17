@@ -13,7 +13,7 @@ const engineName = e => e === 'endash' ? 'Endash' : 'Lean 4'
 const option = (value,label,selected) => `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(label)}</option>`
 const button = (id,label,style='') => `<button type="button" class="${style}" id="${id}">${label}</button>`
 const modal = $('#modal')
-const titles = {map:'Proof map',repository:'Repository',library:'Library',tasks:'Tasks'}
+const titles = {map:'Proof map',problems:'Problems',repository:'Repository',library:'Library',tasks:'Tasks'}
 const kinds = ['theorem','lemma','subproof','proposition','definition']
 const statusOf = id => state.sources[id] ? state.results[id]?.status || 'pending' : 'open'
 const draftKey = 'proofatlas-v1'
@@ -39,24 +39,40 @@ function normalize(data) {
   arrange(data.atlas)
   return data
 }
-let latest = normalize(await snapshots())
-let original = latest
-let state = structuredClone(original)
-let pendingCommit = localStorage.getItem('awaiting')
-const repoURL = 'https://github.com/'+latest.repo
-let db
+function getPreference(key) {
+  try { return localStorage.getItem(key) }
+  catch { return null }
+}
+function setPreference(key,value) {
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key,value)
+  } catch { /* Preferences are optional in restricted browsers. */ }
+}
 
-async function storage() {
-  const request = indexedDB.open(draftKey,1)
-  request.onupgradeneeded = () => request.result.createObjectStore('local')
-  db = await new Promise((resolve,reject) => {
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  })
-  const read = db.transaction('local').objectStore('local').get(latest.repo)
+const clone = data => typeof structuredClone === 'function' ? structuredClone(data) : JSON.parse(JSON.stringify(data))
+let latest
+let original
+let state
+let repoURL
+let pendingCommit = getPreference('awaiting')
+let db
+let edited = false
+
+function openDrafts() {
   return new Promise((resolve,reject) => {
-    read.onsuccess = () => resolve(read.result)
-    read.onerror = () => reject(read.error)
+    const request = indexedDB.open(draftKey,1)
+    request.onupgradeneeded = () => request.result.createObjectStore('local')
+    request.onerror = () => reject(request.error)
+    request.onblocked = () => reject(new Error('Draft storage blocked'))
+    request.onsuccess = () => {
+      const connection = request.result
+      try {
+        const read = connection.transaction('local').objectStore('local').get(latest.repo)
+        read.onsuccess = () => resolve({connection, saved:read.result})
+        read.onerror = () => reject(read.error)
+      } catch (error) { reject(error) }
+    }
   })
 }
 
@@ -68,30 +84,58 @@ function toast(message) {
   toastTimer = setTimeout(() => box.hidden = true,4900)
 }
 function save() {
+  edited = true
   const dirty = changes(original,state).length > 0
   $('#github b').hidden = !dirty
-  if (db) {
+  if (!db) return
+  try {
     const tx = db.transaction('local','readwrite')
     const store = tx.objectStore('local')
-    if (dirty || pendingCommit) store.put({state,original},latest.repo)
+    if (dirty || pendingCommit) store.put({state,original,pendingCommit},latest.repo)
     else store.delete(latest.repo)
-    tx.onabort = () => toast('Could not save your draft. Download it from GitHub settings.')
-  } else toast('Local storage unavailable. Download your draft before leaving.')
+    tx.onabort = storageWarning
+  } catch { storageWarning() }
 }
 
-try {
-  const saved = await storage()
-  if (saved && (!pendingCommit || latest.commit !== pendingCommit)) {
-    original = normalize(saved.original)
-    state = normalize(saved.state)
-    $('#github b').hidden = !changes(original,state).length
-    if (original.commit !== latest.commit && !pendingCommit) toast('GitHub has new changes. Review your draft in GitHub settings.')
-  } else {
-    pendingCommit = null
-    localStorage.removeItem('awaiting')
-    save()
-  }
-} catch { toast('Draft storage unavailable in this browser.') }
+function storageWarning() {
+  db = null
+  if ($('#storageNote')) $('#storageNote').hidden = false
+}
+
+async function restoreDraft() {
+  let timer
+  try {
+    const timeout = new Promise((_,reject) => {
+      timer = setTimeout(()=>reject(new Error('Draft storage timed out')),2400)
+    })
+    const {connection,saved} = await Promise.race([openDrafts(),timeout])
+    if (saved && (edited || modal.open && $('#save, #saveProblem, #publish'))) {
+      connection.close()
+      storageWarning()
+      toast('A previous draft exists. Reload before editing to restore it.')
+      return
+    }
+    db = connection
+    if (saved && (!pendingCommit || latest.commit !== pendingCommit)) {
+      const savedBase = normalize(saved.original)
+      const savedState = normalize(saved.state)
+      const dirty = changes(savedBase,savedState).length > 0
+      original = savedBase
+      state = savedState
+      pendingCommit = saved.pendingCommit || pendingCommit
+      $('#github b').hidden = !dirty
+      if (original.commit !== latest.commit && !pendingCommit) toast('GitHub has new changes. Review your draft in GitHub settings.')
+      render()
+      if (view === 'map') fit()
+    } else {
+      pendingCommit = null
+      setPreference('awaiting',null)
+      if (saved || edited) save()
+    }
+  } catch { storageWarning() }
+  finally { clearTimeout(timer) }
+  if (pendingCommit) watchBuild()
+}
 
 const category = id => state.atlas.categories.find(c => c.id === id)?.name || 'Uncategorized'
 const node = id => state.atlas.nodes.find(n => n.id === id)
@@ -128,7 +172,64 @@ function drawMap(list, regions) {
     })
 }
 
+function problemNodes(p) {
+  return state.atlas.nodes.filter(n => n.problemIds.includes(p.id))
+}
+
+function problemDetails(p) {
+  const members = problemNodes(p)
+  const goal = node(p.goalId)
+  show(p.name,`
+    ${p.statement ? '<div class="reading">'+esc(p.statement)+'</div>' : ''}
+    ${goal ? '<div><h3>Main goal</h3><p>'+esc(goal.title)+'</p>'+mark(goal)+'</div>' : ''}
+    ${members.length ? '<div><h3>Proof nodes</h3><div class="problem-list">'+members.map(n =>
+      '<button data-member="'+n.id+'">'+esc(n.title)+'<small>'+mark(n)+'</small></button>').join('')+'</div></div>' :
+      '<p class="note">Add a theorem, lemma or subproof to start mapping this problem.</p>'}
+    `,button('editProblem','Edit problem','left')+button('showGroup','View on map')+button('newMember',icon('plus')+'Add node','yellow'))
+  $$('#modal [data-member]').forEach(el => el.onclick = () => detail(node(el.dataset.member)))
+  $('#editProblem').onclick = () => problemEditor(p)
+  $('#newMember').onclick = () => edit(null,null,p.id)
+  $('#showGroup').onclick = () => {
+    window.addEventListener('hashchange', () => {
+      $('#problemFilter').value = p.id
+      render()
+      fit()
+    }, {once:true})
+    location.hash = 'map'
+  }
+}
+
+function renderProblems() {
+  const search = $('#query').value.toLowerCase().trim()
+  const open = state.atlas.problems.filter(p => !p.goalId || statusOf(p.goalId) !== 'verified')
+  const visible = open.filter(p => [p.name,p.statement,node(p.goalId)?.title].join(' ').toLowerCase().includes(search))
+  $('#stats').textContent = count(open.length,'open problem')
+  const listing = $('#listing')
+  listing.hidden = false
+  listing.replaceChildren()
+  for (const p of visible) {
+    const members = problemNodes(p).filter(n => n.kind !== 'definition')
+    const verified = members.filter(n => statusOf(n.id) === 'verified').length
+    const row = document.createElement('button')
+    row.className = 'open-problem'
+    row.innerHTML = `<span>${esc(p.name)}<small>${esc(p.statement || node(p.goalId)?.statement)}</small></span>
+      <span class="progress-label">${verified} of ${count(members.length,'proof')} verified</span>`
+    row.onclick = () => problemDetails(p)
+    listing.append(row)
+  }
+  const empty = $('#empty')
+  empty.hidden = visible.length > 0
+  if (visible.length) return
+  const heading = search ? 'No matches' : 'No open problems yet'
+  const description = search ? 'Try another problem name or statement.' : 'Add a main question and connect its lemmas on the proof map.'
+  const action = search ? button('reset','Clear search') : button('firstProblem',icon('plus')+'Add first problem')
+  empty.innerHTML = '<div class="empty-icon">'+icon('problems')+'</div><h2>'+heading+'</h2><p>'+description+'</p>'+action
+  if (search) $('#reset').onclick = clearFilters
+  else $('#firstProblem').onclick = () => problemEditor()
+}
+
 function render() {
+  if (view === 'problems') return renderProblems()
   const {nodes,problems} = state.atlas
   const filter = $('#category').value
   const problemFilter = $('#problemFilter').value
@@ -252,13 +353,15 @@ function clearFilters() {
   if (view === 'map') fit()
 }
 function route() {
-  view = Object.hasOwn(titles,location.hash.slice(1)) ? location.hash.slice(1) : 'map'
+  view = Object.prototype.hasOwnProperty.call(titles,location.hash.slice(1)) ? location.hash.slice(1) : 'map'
   document.title = titles[view] + ' · ProofAtlas'
   $('h1').textContent = titles[view]
   $('#workspace').className = view
-  $('#query').placeholder = 'Search '+({map:'nodes',tasks:'tasks',library:'proofs',repository:'entries'})[view]+'…'
+  $('#query').placeholder = 'Search '+({map:'nodes',problems:'problems',tasks:'tasks',library:'proofs',repository:'entries'})[view]+'…'
   $('#query').setAttribute('aria-label',$('#query').placeholder)
   $('.controls').hidden = ['tasks','library'].includes(view)
+  $('#newProblem').hidden = view !== 'problems'
+  $('#manage').hidden = $('#new').hidden = $('.picker').hidden = $('#filters').hidden = view === 'problems'
   $$('nav a').forEach(link => {
     const selected = link.dataset.view === view
     link.classList.toggle('active',selected)
@@ -299,11 +402,30 @@ function problemEditor(p) {
   const members = nodes.map(n => `<label class="check"><input type="checkbox" value="${n.id}" ${p && n.problemIds.includes(p.id) ? 'checked':''}>${esc(n.title)} · ${cap(n.kind)}</label>`).join('')
   show(p ? 'Edit problem':'Add problem',`
     <label>Problem name<input id="problemName" autofocus value="${esc(p?.name)}" placeholder="Name this problem"></label>
+    <label>Problem statement (optional)<textarea id="problemStatement" rows="4" placeholder="What remains to be proved?">${esc(p?.statement)}</textarea></label>
+    ${nodes.some(n => n.kind !== 'definition') ? `<label>Main goal (optional)
+      <select id="goal">${option('','No goal selected')}${nodes.filter(n=>n.kind!=='definition').map(n=>option(n.id,n.title,p?.goalId)).join('')}</select>
+      <small>A verified goal closes this problem. Its circle stays on the map.</small></label>` : ''}
     ${members?'<div><h3>Nodes in this problem</h3><div class="members">'+members+'</div></div>':'<p class="note">Select this problem when adding a node. A node can belong to several problems.</p>'}
     ${p ? button('addMember',icon('plus')+'Add a node to this problem'):''}
     <p id="error" class="error" hidden></p>`,
     (p?button('ungroup','Remove circle','danger left plain'):'')+button('allProblems','Back')+button('saveProblem','Save problem','yellow'))
-  $('#allProblems').onclick = manage
+  $('#allProblems').onclick = () => {
+    if (view !== 'problems') manage()
+    else if (p) problemDetails(p)
+    else modal.close()
+  }
+  const goal = $('#goal')
+  if (goal) {
+    goal.onchange = () => {
+      for (const check of $$('.members input')) {
+        if (check.value === goal.value) check.checked = true
+      }
+    }
+    $$('.members input').forEach(check => check.onchange = () => {
+      if (!check.checked && goal.value === check.value) goal.value = ''
+    })
+  }
   const submit = addMember => {
     const name = $('#problemName').value.trim()
     if (!name) return fail('Enter a problem name.')
@@ -315,6 +437,9 @@ function problemEditor(p) {
       problems.push(current)
     }
     current.name = name
+    current.statement = $('#problemStatement').value.trim()
+    if (goal?.value) current.goalId = goal.value
+    else delete current.goalId
     const selected = new Set($$('.members input:checked').map(el=>el.value))
     for (const n of nodes) {
       if (selected.has(n.id) && !n.problemIds.includes(current.id)) n.problemIds.push(current.id)
@@ -324,7 +449,12 @@ function problemEditor(p) {
     save()
     clearFilters()
     if (addMember) edit(null,null,current.id)
-    else modal.close()
+    else {
+      modal.close()
+      toast(current.goalId && statusOf(current.goalId) === 'verified'
+        ? 'Goal verified. This problem is now closed.'
+        : 'Problem saved as a draft. Publish it from GitHub to share it.')
+    }
   }
   $('#saveProblem').onclick = () => submit(false)
   if (p) {
@@ -420,12 +550,17 @@ function edit(existing,dependency,problemId) {
     else delete state.sources[record.id]
     cleanup()
     modal.close()
-    if (view !== 'map' && view !== 'repository') location.hash = 'map'
+    if (!['map','repository','problems'].includes(view)) location.hash = 'map'
     else clearFilters()
-    toast('Draft saved on this device. Publish changes in GitHub to share it.')
+    toast(db ? 'Draft saved on this device. Publish changes in GitHub to share it.' : 'Draft kept in this tab. Publish or download it before leaving.')
   }
 }
 function cleanup() {
+  for (const p of state.atlas.problems) {
+    if (!p.goalId) continue
+    const goal = node(p.goalId)
+    if (!goal || goal.kind === 'definition' || !goal.problemIds.includes(p.id)) delete p.goalId
+  }
   arrange(state.atlas)
   const used = new Set(state.atlas.nodes.map(n => n.categoryId))
   state.atlas.categories = state.atlas.categories.filter(c => used.has(c.id))
@@ -541,7 +676,7 @@ function editor(n) {
     modal.close()
     if (view === 'library') clearFilters()
     else location.hash = 'library'
-    toast('Saved locally. Publish in GitHub to share the English proof.')
+    toast('Publish in GitHub to share the English proof.')
   }
 }
 
@@ -558,6 +693,7 @@ function agent(n,task=queue) {
     <p><a target="_blank" rel="noopener" href="${join}">Read join.txt</a> · <a target="_blank" rel="noopener" href="${latest.base}/skill.md">Agent guide</a></p>`,
     button('copy',icon('copy')+'Copy invitation','yellow'))
   $('#role').onchange = $('#lane').onchange = () => {
+    $('#copy').innerHTML = icon('copy')+'Copy invitation'
     const contributor = $('#role').value === 'contributor'
     $('#laneLabel').hidden = !contributor
     const lane = contributor ? $('#lane').value : $('#role').value
@@ -602,7 +738,7 @@ function github() {
   if ($('#discard')) $('#discard').onclick = () => {
     if (!confirm('Discard all unpublished edits in this browser?')) return
     if (!pendingCommit) original = latest
-    state = structuredClone(original)
+    state = clone(original)
     save()
     modal.close()
     clearFilters()
@@ -617,9 +753,9 @@ function github() {
     publishing.textContent = 'Publishing…'
     try {
       pendingCommit = await publish(original,tree,token)
-      localStorage.setItem('awaiting',pendingCommit)
+      setPreference('awaiting',pendingCommit)
       state.commit = pendingCommit
-      original = structuredClone(state)
+      original = clone(state)
       save()
       modal.close()
       render()
@@ -641,10 +777,10 @@ async function watchBuild() {
         for (const [id,source] of Object.entries(state.sources)) {
           if (source === fresh.sources[id] && fresh.results[id]) state.results[id] = fresh.results[id]
         }
-      } else state = structuredClone(fresh)
+      } else state = clone(fresh)
       latest = original = fresh
       pendingCommit = null
-      localStorage.removeItem('awaiting')
+      setPreference('awaiting',null)
       save()
       render()
       toast('Verification complete. Results updated.')
@@ -659,11 +795,15 @@ function toggleFilters(open) {
   $('#filters').setAttribute('aria-expanded',String(open))
 }
 $$('[data-icon]').forEach(el => el.outerHTML = icon(el.dataset.icon))
-$('#engine').value = localStorage.getItem('verifier') === 'endash' ? 'endash' : 'lean'
-$('#engine').onchange = () => localStorage.setItem('verifier',$('#engine').value)
-$('#agent').onclick = () => agent()
+$('#engine').value = getPreference('verifier') === 'endash' ? 'endash' : 'lean'
+$('#engine').onchange = () => setPreference('verifier',$('#engine').value)
+$('#agent').onclick = event => {
+  event.preventDefault()
+  agent()
+}
 $('#github').onclick = github
 $('#manage').onclick = manage
+$('#newProblem').onclick = () => problemEditor()
 $('#new').onclick = () => edit()
 $('#filters').onclick = () => toggleFilters($('.filter-menu').hidden)
 $('#clear').onclick = clearFilters
@@ -685,6 +825,21 @@ document.addEventListener('keydown',event => {
     $('#query').focus()
   }
 })
-window.addEventListener('hashchange',route)
-route()
-watchBuild()
+function start(data) {
+  latest = normalize(data)
+  original = latest
+  state = clone(original)
+  repoURL = 'https://github.com/'+latest.repo
+  window.addEventListener('hashchange',route)
+  route()
+  if ($('#startup')) $('#startup').hidden = true
+  restoreDraft()
+}
+
+// Published pages include the complete snapshot. Retain the JSON entry point
+// for development servers and earlier cached HTML.
+const initial = $('#initialData')
+if (initial) start(JSON.parse(initial.textContent))
+else snapshots().then(start).catch(() => {
+  toast('Could not load the workspace. Reload the page to try again.')
+})
