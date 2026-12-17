@@ -1,5 +1,55 @@
 {
   "categories": [],
-  "problems": [],
+  "problems": [
+    {
+      "id": "036fd597-5c0d-4eca-ab4a-750555b3e3ec",
+      "name": "P vs NP",
+      "x": 0,
+      "y": 475,
+      "radius": 210
+    },
+    {
+      "id": "3c736dea-252d-46a7-8f08-c0ad9da2728d",
+      "name": "Riemann Hypothesis",
+      "x": 411,
+      "y": 238,
+      "radius": 210
+    },
+    {
+      "id": "928da90c-3641-4102-a6d7-fa9b1aae4878",
+      "name": "Hodge Conjecture",
+      "x": 411,
+      "y": -237,
+      "radius": 210
+    },
+    {
+      "id": "dd510f00-1e34-4870-a9fd-055cf26b4e9e",
+      "name": "Birch and Swinnerton-Dyer Conjecture",
+      "x": 0,
+      "y": -475,
+      "radius": 210
+    },
+    {
+      "id": "30a173c9-4694-49e8-b651-4259e76115ea",
+      "name": "Navier–Stokes Existence and Smoothness",
+      "x": -411,
+      "y": -238,
+      "radius": 210
+    },
+    {
+      "id": "4ceb812e-19c8-4e26-a87b-d008b1c10e98",
+      "name": "Yang–Mills Existence and Mass Gap",
+      "x": -411,
+      "y": 238,
+      "radius": 210
+    },
+    {
+      "id": "68362976-1b60-479d-9b7d-637589c73632",
+      "name": "Poincaré Conjecture",
+      "x": 0,
+      "y": 0,
+      "radius": 210
+    }
+  ],
   "nodes": []
 }
