@@ -1,0 +1,74 @@
+name: Map review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: map-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: true
+
+jobs:
+  librarian:
+    name: Librarian review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the current map proposal and its reviews
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const event = context.payload.pull_request
+            const params = { ...context.repo, pull_number: event.number }
+            const { data: pr } = await github.rest.pulls.get(params)
+            if (pr.state !== 'open') return core.info('The proposal is closed.')
+            if (pr.head.sha !== event.head.sha) {
+              return core.setFailed('The proposal changed. Check the latest commit.')
+            }
+
+            const page = { ...params, per_page: 100 }
+            const files = await github.paginate(github.rest.pulls.listFiles, page)
+            const changesMap = files.some(file =>
+              file.filename === 'atlas.json' || file.previous_filename === 'atlas.json')
+            if (!changesMap) {
+              if (files.length !== pr.changed_files) {
+                return core.setFailed('GitHub returned an incomplete list of changed files.')
+              }
+              return core.info('This pull request does not change atlas.json.')
+            }
+
+            // GitHub lists reviews chronologically. Comments do not replace a
+            // decision. Dismissing a decision clears it for that reviewer.
+            const reviews = await github.paginate(github.rest.pulls.listReviews, page)
+            const decisions = new Map()
+            for (const review of reviews) {
+              const user = review.user
+              if (user?.type !== 'User' || user.id === pr.user.id) continue
+              if (review.state === 'DISMISSED') decisions.delete(user.id)
+              if (review.state === 'APPROVED' || review.state === 'CHANGES_REQUESTED') {
+                decisions.set(user.id, review)
+              }
+            }
+
+            let approved = false
+            for (const review of decisions.values()) {
+              if (review.state === 'APPROVED' && review.commit_id !== pr.head.sha) continue
+              const { data: access } = await github.rest.repos.getCollaboratorPermissionLevel({
+                ...context.repo, username: review.user.login
+              })
+              if (!['write', 'maintain', 'admin'].includes(access.permission)) continue
+              if (access.user.id !== review.user.id) continue
+              if (review.state === 'CHANGES_REQUESTED') {
+                return core.setFailed('A Librarian has requested changes. Resolve that review first.')
+              }
+              approved = true
+            }
+            if (!approved) {
+              return core.setFailed('A different GitHub user with write access must approve the latest map commit.')
+            }
+            core.info('A Librarian approved this version of the map.')

@@ -1,9 +1,11 @@
+import { tether } from './layout.js'
 const $ = selector => document.querySelector(selector)
 const canvas = $('#canvas')
 let scale = 1
 let offset = {x: 0, y: 0}
 let visible = []
 let regions = []
+let boundaries = []
 let updateProblem
 let drag
 let moved = false
@@ -16,7 +18,38 @@ function transform() {
   $('#plane').style.transform = 'translate(' + (c.x+offset.x) + 'px,' + (c.y+offset.y) + 'px) scale(' + scale + ')'
   $('#scale').textContent = Math.round(100*scale) + '%'
   $('#plane').classList.toggle('compact',scale < .68)
+  $('#plane').style.setProperty('--inverse',Math.min(4,1/scale))
+  $('#plane').style.setProperty('--magnify',Math.max(1,Math.min(3.8,1/scale)))
+  placeLabels(c)
   $('#workspace').style.backgroundPosition = offset.x + 'px ' + offset.y + 'px'
+}
+
+// Use the space alongside the outer circles for long problem names. Keep
+// labels inside on narrow screens and when another circle blocks the way.
+function placeLabels(c) {
+  const tags = document.querySelectorAll('.region > span')
+  const gap = Math.min(256,Math.max(180,c.x*.42))
+  const busy = []
+  for (const [i,p] of regions.entries()) {
+    const tag = tags[i]
+    if (!tag) continue
+    tag.className = ''
+    if (c.x < 445 || scale>1 || regions.length>100) continue
+    const x = c.x+offset.x+p.x*scale
+    const y = c.y+offset.y+p.y*scale
+    const r = p.radius*scale
+    const dir = x<c.x?-1:1
+    for (const side of [dir,-dir]) {
+      const labelX = x+side*(r+gap/2+12)
+      if (labelX-gap/2<12 || labelX+gap/2>2*c.x-12 || y<88 || y>2*c.y-82) continue
+      if (busy.some(item=>Math.abs(labelX-item.x)<gap && Math.abs(y-item.y)<70)) continue
+      if (regions.some(q=>q!==p && Math.abs(c.x+offset.x+q.x*scale-labelX)<gap/2+q.radius*scale
+        && Math.abs(c.y+offset.y+q.y*scale-y)<q.radius*scale+22)) continue
+      tag.className = side<0?'west':'east'
+      busy.push({x:labelX,y})
+      break
+    }
+  }
 }
 
 function zoom(next, point = center()) {
@@ -85,10 +118,14 @@ function lines() {
 }
 
 export function problemHue(index) {
-  return [43,203,153,279,13,326][index % 6]
+  return [41,208,156,276,12,184,333][index % 7]
 }
 
-export function draw(nodes, label, open, onMove, problems, editProblem, onMoveProblem) {
+export function draw(nodes, label, open, onMove, problems, editProblem, onMoveProblem, editing = false, allProblems = problems) {
+  boundaries = allProblems
+  canvas.classList.toggle('editing',editing)
+  drag = null
+  pointers.clear()
   updateNode = onMove
   updateProblem = onMoveProblem
   regions = problems
@@ -104,12 +141,39 @@ export function draw(nodes, label, open, onMove, problems, editProblem, onMovePr
     region.style.setProperty('--shade','hsl('+p.hue+' 77% 23%)')
     const tag = document.createElement('span')
     tag.textContent = p.name
+    region.style.setProperty('--hue',p.hue)
+    region.classList.toggle('info',p.type==='information')
+    region.classList.toggle('has-nodes',p.total>0)
+    const stats = document.createElement('small')
+    stats.textContent = p.type==='information' ? 'Information · '+p.total : p.total+(p.total===1?' node':' nodes')+' · '+p.verified+' verified'
+    tag.append(stats)
     region.append(tag)
-    region.title = p.name + ' · Drag to move or click to edit'
+    region.title = p.name + (editing ? ' · Drag to move or click to open' : ' · Open problem')
     region.onclick = event => {
       if (!moved || event.detail === 0) editProblem(p.id)
     }
-    return region
+    const ring = document.createElement('div')
+    ring.className = 'cluster'
+    ring.style.left = region.style.left
+    ring.style.top = region.style.top
+    region.style.left = region.style.top = '0'
+    ring.append(region)
+    for (const [i,child] of (p.children || []).entries()) {
+      const sub = document.createElement('button')
+      sub.dataset.id = child.id
+      sub.className = 'satellite'+(child.type==='information'?' info':'')
+      sub.title = child.name+' · Open subcircle'
+      sub.setAttribute('aria-label',sub.title)
+      sub.style.setProperty('--hue',problemHue(i))
+      sub.style.left = (child.x-p.x)+'px'
+      sub.style.top = (child.y-p.y)+'px'
+      sub.style.width = sub.style.height = child.radius*2+'px'
+      sub.onclick = event => {
+        if (!moved || event.detail===0) editProblem(child.id)
+      }
+      ring.append(sub)
+    }
+    return ring
   })
   $('#regions').replaceChildren(...circles)
   visible = nodes
@@ -145,9 +209,10 @@ canvas.onpointerdown = event => {
   if (event.button !== 0) return
   const point = local(event)
   pointers.set(event.pointerId, point)
-  const target = event.target.closest('.node,.region')
-  const problem = target?.classList.contains('region')
-  const node = (problem ? regions : visible).find(item => item.id === target?.dataset.id)
+  const target = event.target.closest('.node,.region,.satellite')
+  const movable = canvas.classList.contains('editing') && target && !target.classList.contains('satellite')
+  const problem = movable && target.classList.contains('region')
+  const node = movable && (problem ? regions : visible).find(item => item.id === target?.dataset.id)
   ;(target || canvas).setPointerCapture(event.pointerId)
   moved = false
   if (pointers.size > 1) {
@@ -157,7 +222,8 @@ canvas.onpointerdown = event => {
     const members = problem ? visible.filter(n => n.problemIds.includes(node.id)).map(n => ({
       n, x:n.x, y:n.y, element:$('#nodes [data-id="'+n.id+'"]')
     })) : []
-    drag = {point, target, node, problem, members, origin:{...(node || offset)}}
+    const areas = !node || problem ? [] : node.areas?.length ? node.areas : boundaries.filter(p=>node.problemIds.includes(p.id))
+    drag = {point, target:problem?target.parentElement:target, node, problem, areas, members, origin:{...(node || offset)}}
   }
 }
 canvas.onpointermove = event => {
@@ -173,8 +239,9 @@ canvas.onpointermove = event => {
   if (!moved && Math.hypot(dx,dy)<4) return
   moved = true
   if (drag.node) {
-    drag.node.x = Math.round(drag.origin.x+dx/scale)
-    drag.node.y = Math.round(drag.origin.y+dy/scale)
+    const destination = {x:Math.round(drag.origin.x+dx/scale),y:Math.round(drag.origin.y+dy/scale)}
+    const padding = drag.node.factor ? 46*drag.node.factor : 46
+    Object.assign(drag.node,tether(drag.origin,destination,drag.areas,padding))
     drag.target.style.left = drag.node.x + 'px'
     drag.target.style.top = drag.node.y + 'px'
     for (const item of drag.members) {
@@ -185,7 +252,7 @@ canvas.onpointermove = event => {
       item.element.style.top = item.n.y + 'px'
     }
     lines()
-  } else {
+  } else if (!drag.target) {
     offset = {x:drag.origin.x+dx,y:drag.origin.y+dy}
     transform()
   }

@@ -1,0 +1,137 @@
+.mini-map {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: clip;
+  isolation: isolate;
+  border-radius: inherit;
+  background: #f8f9f5;
+}
+.mini-canvas, .mini-empty {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  background-image: radial-gradient(circle, #d5d8ce 1px, transparent 1.15px);
+  background-size: 19px 19px;
+}
+.mini-empty {display: grid; justify-items: center; align-content: center; gap: 20px}
+.mini-motif {position: relative; width: 172px; height: 120px}
+.mini-motif i {
+  position: absolute;
+  border: 2px dotted #4f534a;
+  border-radius: 50%;
+  width: 102px;
+  height: 102px;
+  bottom: 1px;
+  background: #ffffffac;
+}
+.mini-motif i:nth-child(2) {right: 0; top: 0; background: #ffdb3d75; border: 1.5px solid #554716}
+.mini-motif i:last-child {
+  left: 75px;
+  bottom: 49px;
+  width: 22px;
+  height: 22px;
+  border: 2px solid #23251c;
+  box-shadow: 0 0 0 5px #fff8cc94;
+  background: var(--yellow);
+}
+.mini-empty .mini-add {background: var(--yellow); border-color: #e4c121}
+.mini-empty .mini-add:hover {background: #ffcf12}
+.mini-canvas {touch-action: none; user-select: none; cursor: grab}
+.mini-canvas:active, .mini-edit .mini-canvas button:active {cursor: grabbing}
+.mini-canvas:focus-visible {outline: 2px solid #c79609; outline-offset: -3px}
+.mini-plane, .mini-links, .mini-links svg {position: absolute; inset: 0; transform-origin: 0 0}
+.mini-links, .mini-links svg {width: 1px; height: 1px; overflow: visible; pointer-events: none}
+.mini-canvas button {
+  position: absolute;
+  translate: -50% -50%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  box-shadow: none;
+  touch-action: none;
+}
+.mini-edit .mini-canvas button {cursor: grab}
+.mini-map .mini-canvas button:active {transform: none}
+.mini-canvas .mini-group {
+  --mini-outline: hsl(var(--mini-hue) 52% 43% / .73);
+  background: hsl(var(--mini-hue) 91% 61% / .16);
+  border: calc(1.5px * var(--mini-inverse)) solid var(--mini-outline);
+  color: hsl(var(--mini-hue) 58% 23%);
+}
+.mini-group:is(:hover, :focus-visible) {
+  background: hsl(var(--mini-hue) 90% 60% / .22);
+  border-color: currentColor;
+}
+.mini-tag, .mini-caption {
+  position: absolute;
+  display: block;
+  width: max-content;
+  max-width: 90%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: .9rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -.01em;
+}
+.mini-tag {
+  top: 0;
+  left: 50%;
+  translate: -50% -50%;
+  scale: var(--mini-inverse);
+  max-width: clamp(44px, calc(260px * var(--mini-scale)), 220px);
+  padding: 4px 11px;
+  border-radius: 18px;
+  border: 1px solid var(--mini-outline);
+  background: #fff;
+}
+.mini-canvas .mini-node {
+  z-index: 2;
+  width: 38px;
+  height: 38px;
+  scale: var(--mini-inverse);
+}
+.mini-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: white;
+  border: 2px solid #303328;
+}
+.mini-node[data-status=verified] .mini-dot {background: #238160; border-color: #238160}
+.mini-node[data-status=pending] .mini-dot {background: linear-gradient(90deg, #f5c512 50%, #fff 50%); border-color: #bf9200}
+.mini-node[data-status=failed] .mini-dot {border-color: #d04a32}
+.mini-node:is(:hover,:focus-visible) .mini-dot {outline: 5px solid #171a1318}
+.mini-caption {
+  top: 32px;
+  max-width: clamp(44px, calc(154px * var(--mini-scale)), 164px);
+  padding: 1px 5px;
+  background: #fcfcf8ed;
+  border-radius: 5px;
+  font-size: .85rem;
+  font-weight: 500;
+}
+.mini-dense .mini-node {width: 25px; height: 25px}
+.mini-dense .mini-dot {width: 12px; height: 12px}
+.mini-dense .mini-node:not(:hover,:focus-visible) .mini-caption {display: none}
+.mini-canvas .mini-group:is(:hover,:focus-visible) {z-index: 1}
+.mini-canvas .mini-node:is(:hover,:focus-visible) {z-index: 3}
+.mini-group:is(:hover,:focus-visible) .mini-tag, .mini-node:is(:hover,:focus-visible) .mini-caption {max-width: 220px}
+.mini-tools {
+  display: flex;
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  border: 1px solid #d6d8d0;
+  border-radius: 9px;
+  background: white;
+  overflow: hidden;
+  box-shadow: 0 1px 3px #23251c0c;
+}
+.mini-tools .mini-control {min-width: 38px; min-height: 36px; border: 0; border-radius: 0; padding: 0 7px; box-shadow: none}
+.mini-tools .mini-control:focus-visible {outline-offset: -3px}
+.mini-tools .mini-control:nth-child(2) {font: .84rem var(--mono); min-width: 48px}
+.mini-tools .mini-control:last-child {border-left: 1px solid var(--line)}

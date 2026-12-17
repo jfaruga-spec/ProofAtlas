@@ -1,7 +1,7 @@
 // In map coordinates each dot and its caption occupy one padded rectangle.
-const width = 160
-const height = 106
-const inset = 100
+const width = 54
+const height = 54
+const inset = 46
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 const positioned = point => Number.isFinite(point.x) && Number.isFinite(point.y)
 
@@ -113,7 +113,7 @@ export function arrange(atlas) {
 
   for (const [index, problem] of problems.entries()) {
     if (!positioned(problem)) Object.assign(problem, { x: index * 320, y: 0 })
-    problem.radius = Math.max(210, Math.ceil(inset + 82 * Math.sqrt(counts.get(problem))))
+    problem.radius = Math.max(210, Math.ceil(inset + 43 * Math.sqrt(counts.get(problem))))
   }
 
   // Put the shared regions first. Every parent must reach at least the common
@@ -127,4 +127,22 @@ export function arrange(atlas) {
     for (const group of groups) group.radius = Math.max(group.radius, Math.ceil(distance(region.center, group) + inset))
   }
   for (const region of ordered) fill(region, problems, occupied)
+}
+// Follow the requested movement until the first boundary, including in an
+// intersection. Starting at a legal point keeps the full segment inside.
+export function tether(origin, target, areas, padding = inset) {
+  const dx = target.x-origin.x, dy = target.y-origin.y
+  const length = Math.hypot(dx,dy)
+  if (!length || !areas.length) return target
+  let allowed = length
+  for (const area of areas) {
+    const x = origin.x-area.x, y = origin.y-area.y
+    const radius = Math.max(0,area.radius-Math.min(padding,area.radius*.4))
+    const projection = (x*dx+y*dy)/length
+    const reach = Math.sqrt(Math.max(0,radius**2-(x*dy-y*dx)**2/length**2))
+    allowed = Math.min(allowed,Math.max(0,reach-projection))
+  }
+  if (allowed>=length) return target
+  const ratio = Math.max(0,allowed-1)/length
+  return {x:origin.x+dx*ratio,y:origin.y+dy*ratio}
 }

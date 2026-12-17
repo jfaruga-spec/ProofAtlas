@@ -7,6 +7,8 @@
   <title>Proof map · ProofAtlas</title>
   <link rel="icon" href="./mark.svg">
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./mini.css">
+  <link rel="stylesheet" href="./scope.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
@@ -27,6 +29,7 @@
   <p id="startup" role="status">If the workspace does not open, <a href="?refresh=1">reload the latest version</a> or <a href="./join.txt">open the agent instructions</a>.</p>
   <p id="storageNote" role="status" hidden>Drafts are temporary in this browser. Publish or download your changes before leaving.</p>
   <main>
+    <div id="draftBar" hidden><span>Local map edits · Only you can see this draft.</span><button id="reviewDraft">Submit for review</button></div>
     <div class="titlebar">
       <div><h1>Proof map</h1><p id="stats" aria-live="polite"></p></div>
       <div class="controls">
@@ -40,6 +43,7 @@
       <div class="toolbar">
         <label class="search"><i data-icon="search"></i><input id="query" type="search" aria-label="Search nodes" placeholder="Search nodes…" autocomplete="off"><kbd>/</kbd></label>
         <button id="filters" aria-expanded="false"><i data-icon="filter"></i><span>Filters</span></button>
+        <button id="editMap" aria-pressed="false">Edit map</button>
         <div class="filter-menu" hidden>
           <label>Problem<select id="problemFilter"></select></label>
           <label>Category<select id="category"></select></label>
@@ -61,6 +65,7 @@
         <button id="fullscreen" aria-label="Expand map" title="Expand map"><i data-icon="expand"></i></button>
       </div>
     </section>
+    <section id="scope" hidden></section>
   </main>
   <dialog id="modal" aria-labelledby="modal-title"></dialog>
   <div id="toast" role="status" hidden></div>

@@ -13,6 +13,8 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const atlas = JSON.parse(read('atlas.json'))
 if (atlas.problems === undefined) atlas.problems = []
 if (!Array.isArray(atlas.problems)) throw Error('Expected an array of problems')
+if (atlas.subproblems === undefined) atlas.subproblems = []
+if (!Array.isArray(atlas.subproblems)) throw Error('Expected an array of subproblems')
 const report = existsSync('verification.json')
   ? JSON.parse(read('verification.json')) : { results: {} }
 let commit = process.env.GITHUB_SHA || ''
@@ -29,16 +31,40 @@ if (byId.size !== atlas.nodes.length || categories.size !== atlas.categories.len
 for (const [id, title] of categories) {
   if (!uuid.test(id) || !title?.trim()) throw Error('Invalid category')
 }
-const problemIds = new Set()
-for (const problem of atlas.problems) {
-  const { id, name, statement, x, y, radius } = problem ?? {}
+const infoIds = new Set()
+function validateGroup(group, kind) {
+  const { id, name, statement, x, y, radius } = group ?? {}
   if (typeof id !== 'string' || !uuid.test(id) || typeof name !== 'string' || !name.trim()
       || (statement !== undefined && typeof statement !== 'string')
       || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(radius) || radius <= 0) {
-    throw Error('Invalid problem ' + id)
+    throw Error('Invalid ' + kind + ' ' + id)
   }
+  if (group.type !== undefined && !['proof','information'].includes(group.type)) throw Error('Invalid circle type')
+  if (group.type === 'information') {
+    infoIds.add(id)
+    if (group.goalId || group.positions) throw Error('An information circle cannot own proofs')
+    if (group.entries !== undefined && !Array.isArray(group.entries)) throw Error('Invalid entry list')
+    for (const entry of group.entries || []) {
+      if (!['note','article','data'].includes(entry?.kind) || typeof entry.title !== 'string' || !entry.title.trim()
+        || typeof entry.text !== 'string' || (!entry.text.trim() && !entry.url)) throw Error('Invalid information entry')
+      if (entry.url !== undefined && (typeof entry.url !== 'string' ||
+        (entry.url && (!/^https?:\/\//i.test(entry.url) || !URL.canParse(entry.url))))) throw Error('Invalid source URL')
+    }
+  } else if (group.entries !== undefined) throw Error('Entries require an information circle')
+  return id
+}
+const problemIds = new Set()
+for (const problem of atlas.problems) {
+  const id = validateGroup(problem, 'problem')
   if (problemIds.has(id)) throw Error('Duplicate problem ID ' + id)
   problemIds.add(id)
+}
+const subproblemParents = new Map()
+for (const subproblem of atlas.subproblems) {
+  const id = validateGroup(subproblem, 'subproblem')
+  if (problemIds.has(id) || subproblemParents.has(id)) throw Error('Duplicate subproblem ID ' + id)
+  if (!problemIds.has(subproblem.problemId) || infoIds.has(subproblem.problemId)) throw Error('Invalid parent for subproblem ' + id)
+  subproblemParents.set(id, subproblem.problemId)
 }
 const sources = {}
 const english = {}
@@ -68,8 +94,17 @@ for (const node of atlas.nodes) {
   }
   if (node.problemIds === undefined) node.problemIds = []
   if (!Array.isArray(node.problemIds) || new Set(node.problemIds).size !== node.problemIds.length
-      || node.problemIds.some(problemId => !problemIds.has(problemId))) {
+      || node.problemIds.some(problemId => !problemIds.has(problemId) || infoIds.has(problemId))) {
     throw Error('Invalid problem IDs for node ' + id)
+  }
+  if (node.subproblemIds === undefined) node.subproblemIds = []
+  if (!Array.isArray(node.subproblemIds) || new Set(node.subproblemIds).size !== node.subproblemIds.length) {
+    throw Error('Invalid subproblem IDs for node ' + id)
+  }
+  for (const subproblemId of node.subproblemIds) {
+    const parentId = subproblemParents.get(subproblemId)
+    if (!parentId || infoIds.has(subproblemId)) throw Error('Invalid proof subproblem ' + subproblemId + ' for node ' + id)
+    if (!node.problemIds.includes(parentId)) throw Error('Missing parent problem ' + parentId + ' for node ' + id)
   }
   visit(node)
   if (kind === 'definition') continue
@@ -94,7 +129,16 @@ for (const node of atlas.nodes) {
     }
   }
 }
-for (const { id, goalId } of atlas.problems) {
+for (const { id, goalId, positions = {} } of atlas.problems) {
+  if (!positions || typeof positions !== 'object' || Array.isArray(positions)) {
+    throw Error('Invalid map positions for problem ' + id)
+  }
+  for (const [nodeId, position] of Object.entries(positions)) {
+    if (!uuid.test(nodeId) || !byId.get(nodeId)?.problemIds.includes(id)
+        || !Number.isFinite(position?.x) || !Number.isFinite(position?.y)) {
+      throw Error('Invalid position for node ' + nodeId + ' in problem ' + id)
+    }
+  }
   if (goalId === undefined) continue
   const goal = byId.get(goalId)
   if (!goal || goal.kind === 'definition' || !goal.problemIds.includes(id)) {
@@ -150,6 +194,8 @@ const bundle = buildSync({
 }).outputFiles[0].text
 const html = read('web/index.html')
   .replace('<link rel="stylesheet" href="./style.css">', () => '<style>' + read('web/style.css') + '</style>')
+  .replace('<link rel="stylesheet" href="./mini.css">', () => '<style>' + read('web/mini.css') + '</style>')
+  .replace('<link rel="stylesheet" href="./scope.css">', () => '<style>' + read('web/scope.css') + '</style>')
   .replace('<script type="module" src="./app.js"></script>', '')
   .replace('</body>', () => [
     '<script type="application/json" id="initialData">' + snapshot.replaceAll('<', '\\u003c') + '</script>',

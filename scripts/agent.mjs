@@ -12,6 +12,7 @@ const queues = {
   prove: { title: 'Proof', check: 'formal source' },
   english: { title: 'English draft', check: 'source hash and nonempty text' },
   librarian: { title: 'Library review', check: 'source and draft hashes, category and reviewed text' },
+  mapreview: { title: 'Map review', check: 'current pull request head' },
   creator: { title: 'New proof path', check: 'additive changes to the reserved problem' },
   mapmaker: { title: 'Map update', check: 'verified nodes, circle positions and acyclic dependencies' },
 };
@@ -38,8 +39,8 @@ function api(path, method = 'GET', body) {
   return gh(args, JSON.stringify(body));
 }
 
-function pages(path) {
-  return gh(['api', '--hostname', 'github.com', path + '?state=open&per_page=100', '--paginate', '--slurp']).flat();
+function pages(path, filter = 'state=open&') {
+  return gh(['api', '--hostname', 'github.com', path + '?' + filter + 'per_page=100', '--paginate', '--slurp']).flat();
 }
 
 function connect() {
@@ -150,7 +151,35 @@ function branchTip({ base, repo }) {
   return api(base + '/git/ref/heads/' + repo.default_branch).object.sha;
 }
 
+function reviewTask({ base, repo }, pr) {
+  if (pr.base.ref !== 'main') return;
+  const files = pages(base + '/pulls/' + pr.number + '/files', '');
+  if (!files.some(file => file.filename === 'atlas.json' || file.previous_filename === 'atlas.json')) return;
+  const id = String(pr.number);
+  const fingerprint = sha256(JSON.stringify([repo.full_name, id, pr.head.sha, pr.base.ref]));
+  return {
+    key: 'mapreview/' + id, queue: 'mapreview', id, fingerprint, title: pr.title,
+    author: pr.user.login, url: pr.html_url, head: pr.head.sha, targetBranch: pr.base.ref,
+    files: files.map(file => file.filename),
+    inspect: 'gh pr diff ' + id + ' --repo ' + repo.full_name,
+    instruction: 'Inspect every changed file and recommend a decision. A maintainer must authorize any action.',
+  };
+}
+
+function reviewBoard(session, selected) {
+  const leases = activeLeases(session.base);
+  const available = [];
+  for (const pr of pages(session.base + '/pulls')) {
+    if (selected && String(pr.number) !== selected) continue;
+    if (leases.has('mapreview/' + pr.number)) continue;
+    const task = reviewTask(session, pr);
+    if (task) available.push(task);
+  }
+  return { available };
+}
+
 async function readBoard({ base, repo }, queue, selected) {
+  if (queue === 'mapreview') return reviewBoard({ base, repo }, selected);
   const sha = branchTip({ base, repo });
   const atlas = gh(['api', '--hostname', 'github.com', base + '/contents/atlas.json?ref=' + sha,
     '-H', 'Accept: application/vnd.github.raw+json']);
@@ -164,7 +193,16 @@ async function readBoard({ base, repo }, queue, selected) {
   const pending = pendingTasks(base);
   const tasks = new Map();
   const byProblem = queue === 'creator' || queue === 'mapmaker';
-  const candidates = byProblem ? atlas.problems || [] : atlas.nodes;
+  const parents = new Map((atlas.problems || []).map(problem => [problem.id, problem]));
+  const children = atlas.subproblems || [];
+  const candidates = byProblem ? [...parents.values(), ...children].filter(item => item.type !== 'information') : atlas.nodes;
+  if (byProblem) {
+    const ids = new Set(parents.keys());
+    for (const child of children) {
+      requireThat(parents.has(child.problemId) && !ids.has(child.id), 'Invalid subproblem or parent ID.');
+      ids.add(child.id);
+    }
+  }
   const verified = new Map();
   const eligible = new Set();
   let results;
@@ -177,6 +215,7 @@ async function readBoard({ base, repo }, queue, selected) {
       verified.set(node.id, hash);
       const groups = node.problemIds?.length ? node.problemIds : [candidates[0].id];
       for (const id of groups) eligible.add(id);
+      for (const id of node.subproblemIds || []) eligible.add(id);
     }
   }
   const verificationKey = queue === 'mapmaker' ? sha256(JSON.stringify([...verified])) : undefined;
@@ -188,7 +227,9 @@ async function readBoard({ base, repo }, queue, selected) {
       requireThat(uuid.test(item.id) && paths.has('atlas.json'), 'Invalid problem or missing atlas.');
       const fileSha = paths.get('atlas.json');
       const fingerprint = sha256(JSON.stringify([queue, item.id, fileSha, verificationKey]));
-      tasks.set(key, { key, queue, problem: item, file: 'atlas.json', fileSha, fingerprint });
+      const subproblem = parents.has(item.id) ? undefined : item;
+      const problem = subproblem ? parents.get(subproblem.problemId) : item;
+      tasks.set(key, { key, queue, id: item.id, problem, subproblem, file: 'atlas.json', fileSha, fingerprint });
       continue;
     }
 
@@ -215,7 +256,8 @@ async function readBoard({ base, repo }, queue, selected) {
 function leaseId(issue) {
   if (issue.pull_request || !issue.title.startsWith(leasePrefix)) return;
   const [queue, id] = issue.title.slice(leasePrefix.length).split(' ');
-  if (Object.hasOwn(queues, queue) && uuid.test(id) && /^ProofAtlas reservation\r?\n/.test(issue.body)) {
+  const validId = queue === 'mapreview' ? /^[1-9]\d*$/.test(id) : uuid.test(id);
+  if (Object.hasOwn(queues, queue) && validId && /^ProofAtlas reservation\r?\n/.test(issue.body)) {
     return queue + '/' + id;
   }
 }
@@ -251,17 +293,18 @@ function claim(session, board, id, model) {
   const { queue, node, problem, file, key, fingerprint } = task;
   if (problem) {
     publishedSource(file, task.fileSha);
-  } else {
+  } else if (file) {
     const folder = file.split('/')[0];
     mkdirSync(folder, { recursive: true });
     requireThat(lstatSync(folder).isDirectory(), 'Expected a regular destination directory.');
     if (existsSync(file)) requireThat(lstatSync(file).isFile(), 'Invalid local destination.');
   }
   if (queue === 'librarian') publishedSource(task.draft, task.draftSha);
+  const assignment = file ? 'File: ' + file : 'Review #' + task.id + ' at ' + task.head;
   const issue = api(session.base + '/issues', 'POST', {
-    title: leasePrefix + queue + ' ' + (problem || node).id,
+    title: leasePrefix + queue + ' ' + (task.id || node.id),
     body: ['ProofAtlas reservation', 'Model: ' + model, 'Target: ' + fingerprint,
-      'File: ' + file, 'Expires two hours after creation.'].join('\n'),
+      assignment, 'Expires two hours after creation.'].join('\n'),
   });
   const winner = activeLeases(session.base).get(key);
   if (winner?.number !== issue.number) {
@@ -272,7 +315,8 @@ function claim(session, board, id, model) {
   return { ...receipt(issue), ...task, verifiedIds };
 }
 
-function validateAdditions(atlas, proposal, problemId) {
+function validateAdditions(atlas, proposal, { problem, subproblem }) {
+  const problemId = problem.id;
   requireThat(Array.isArray(proposal.nodes) && Array.isArray(proposal.categories), 'Expected nodes and categories.');
   const original = {
     ...proposal,
@@ -282,7 +326,7 @@ function validateAdditions(atlas, proposal, problemId) {
   requireThat(isDeepStrictEqual(original, atlas), 'Preserve every existing node, category, problem and top-level field.');
   const additions = proposal.nodes.slice(atlas.nodes.length);
   requireThat(additions.length > 0, 'Append at least one new lemma or subproof.');
-  const ids = new Set([...atlas.categories, ...atlas.problems, ...atlas.nodes].map(item => item.id));
+  const ids = new Set([...atlas.categories, ...atlas.problems, ...(atlas.subproblems || []), ...atlas.nodes].map(item => item.id));
   const names = new Set(atlas.categories.map(item => item.name.trim().toLowerCase()));
   const categories = new Set(atlas.categories.map(item => item.id));
   for (const category of proposal.categories.slice(atlas.categories.length)) {
@@ -297,7 +341,7 @@ function validateAdditions(atlas, proposal, problemId) {
   }
   const statements = new Set(atlas.nodes.filter(node => node.problemIds?.includes(problemId))
     .map(node => node.statement.trim().replace(/\s+/g, ' ')));
-  const fields = ['id','title','categoryId','kind','engine','dependencies','problemIds','statement','x','y','english'];
+  const fields = ['id','title','categoryId','kind','engine','dependencies','problemIds','subproblemIds','statement','x','y','english'];
   for (const node of additions) {
     requireThat(uuid.test(node.id) && !ids.has(node.id), 'Use a fresh UUID for each new node.');
     ids.add(node.id);
@@ -306,7 +350,10 @@ function validateAdditions(atlas, proposal, problemId) {
     requireThat(['lemma', 'subproof'].includes(node.kind) && ['lean', 'endash'].includes(node.engine)
       && nonempty(node.title) && nonempty(node.statement) && categories.has(node.categoryId)
       && Number.isFinite(node.x) && Number.isFinite(node.y), 'Invalid new lemma or subproof.');
-    requireThat(isDeepStrictEqual(node.problemIds, [problemId]), 'Link all additions to the reserved problem only.');
+    requireThat(isDeepStrictEqual(node.problemIds, [problemId]), 'Link all additions to the reserved parent problem only.');
+    const children = node.subproblemIds === undefined ? [] : node.subproblemIds;
+    requireThat(isDeepStrictEqual(children, subproblem ? [subproblem.id] : []),
+      'Use only the reserved subproblem ID, or an empty array for a parent task.');
     const statement = node.statement.trim().replace(/\s+/g, ' ');
     requireThat(!statements.has(statement), 'This statement already exists in the problem.');
     statements.add(statement);
@@ -338,14 +385,18 @@ function validateDependencies(nodes) {
   requireThat(ready.length === nodes.length, 'Circular dependency in the proposed map.');
 }
 
-function validateMap({ atlas, verified }, proposal) {
-  const { nodes, problems } = proposal;
-  requireThat(nodes?.length === atlas.nodes.length && problems?.length === atlas.problems.length
-    && Array.isArray(nodes) && Array.isArray(problems), 'Keep every existing node and problem.');
-  requireThat(isDeepStrictEqual({ ...proposal, nodes: atlas.nodes, problems: atlas.problems }, atlas),
-    'Keep all categories and top-level fields intact.');
+function validateMap({ atlas, verified }, proposal, task) {
+  const { nodes, problems, subproblems = [], ...fixed } = proposal;
+  const { nodes: oldNodes, problems: oldProblems, subproblems: oldChildren = [], ...original } = atlas;
+  requireThat(Array.isArray(nodes) && nodes.length === oldNodes.length
+    && Array.isArray(problems) && problems.length === oldProblems.length
+    && Array.isArray(subproblems) && subproblems.length === oldChildren.length,
+    'Keep every existing node, problem and subproblem.');
+  requireThat(isDeepStrictEqual(fixed, original), 'Keep all categories and top-level fields intact.');
 
-  const groups = new Set(atlas.problems.map(item => item.id));
+  const groups = new Set(oldProblems.filter(item => item.type !== 'information').map(item => item.id));
+  const parents = new Map(oldChildren.filter(child => child.type !== 'information').map(child => [child.id, child.problemId]));
+  const childId = task.subproblem?.id;
   let changed = false;
   function checkPosition(before, after, fields) {
     const original = { ...after };
@@ -358,22 +409,64 @@ function validateMap({ atlas, verified }, proposal) {
     if (before.x !== after.x || before.y !== after.y) changed = true;
   }
 
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const oldById = new Map(oldNodes.map(node => [node.id, node]));
   for (const [index, problem] of problems.entries()) {
-    checkPosition(atlas.problems[index], problem, ['x', 'y']);
+    const prior = oldProblems[index];
+    checkPosition(prior, problem, childId ? ['positions'] : ['x', 'y', 'positions']);
+    const positions = problem.positions === undefined ? {} : problem.positions;
+    requireThat(positions && typeof positions === 'object' && !Array.isArray(positions),
+      'Use an object of local positions keyed by member node ID.');
+    const previous = prior.positions || {};
+    for (const id of new Set([...Object.keys(previous), ...Object.keys(positions)])) {
+      const current = positions[id];
+      if (Object.hasOwn(positions, id)) {
+        requireThat(byId.get(id)?.problemIds?.includes(problem.id) && current
+          && Number.isFinite(current.x) && Number.isFinite(current.y) && Object.keys(current).length === 2,
+          'Each local position needs a member node and finite x and y. Remove stale coordinates after moving a node.');
+      }
+      if (isDeepStrictEqual(previous[id], current)) continue;
+      requireThat(verified.has(id), 'Only verified nodes can have their local position changed.');
+      if (childId) {
+        requireThat(oldById.get(id)?.subproblemIds?.includes(childId) || byId.get(id)?.subproblemIds?.includes(childId),
+          'Only edit local positions for members of the reserved subproblem.');
+      }
+      changed = true;
+    }
+  }
+  for (const [index, child] of subproblems.entries()) {
+    const previous = oldChildren[index];
+    const inScope = childId ? previous.id === childId : previous.problemId === task.problem.id;
+    if (inScope) checkPosition(previous, child, ['x', 'y']);
+    else requireThat(isDeepStrictEqual(previous, child), 'Keep unrelated subproblems intact.');
   }
   for (const [index, node] of nodes.entries()) {
     const before = atlas.nodes[index];
     if (isDeepStrictEqual(node, before)) continue;
     requireThat(verified.has(before.id), 'Only verified nodes can be changed.');
-    checkPosition(before, node, ['x', 'y', 'dependencies', 'problemIds']);
+    checkPosition(before, node, ['x', 'y', 'dependencies', 'problemIds', 'subproblemIds']);
     const ids = node.problemIds === undefined ? [] : node.problemIds;
     requireThat(Array.isArray(ids) && ids.every(id => groups.has(id)) && new Set(ids).size === ids.length,
       'Use distinct, existing problem IDs.');
-    for (const field of ['dependencies', 'problemIds']) {
+    const children = node.subproblemIds === undefined ? [] : node.subproblemIds;
+    requireThat(Array.isArray(children) && new Set(children).size === children.length
+      && children.every(id => parents.has(id) && ids.includes(parents.get(id))),
+      'Each subproblem needs its parent in problemIds. Use existing, distinct subproblem IDs.');
+    if (childId) {
+      requireThat(before.subproblemIds?.includes(childId) || children.includes(childId),
+        'Only edit verified nodes linked to the reserved subproblem or joining it.');
+    }
+    for (const field of ['dependencies', 'problemIds', 'subproblemIds']) {
       const current = node[field] === undefined ? [] : node[field];
       requireThat(Array.isArray(current), 'Expected an array for ' + field);
       if (!isDeepStrictEqual(new Set(before[field]), new Set(current))) changed = true;
     }
+  }
+  for (const problem of problems) {
+    if (problem.goalId === undefined) continue;
+    const goal = byId.get(problem.goalId);
+    requireThat(goal && goal.kind !== 'definition' && goal.problemIds?.includes(problem.id),
+      'The main goal must remain linked to its problem.');
   }
   validateDependencies(nodes);
   requireThat(changed, 'Change a position, dependency or problem membership.');
@@ -383,11 +476,11 @@ function checkedFile(task, board) {
   const path = task.file;
   const source = localFile(path);
   if (task.queue === 'mapmaker') {
-    validateMap(board, JSON.parse(source.toString('utf8')));
+    validateMap(board, JSON.parse(source.toString('utf8')), task);
     return source;
   }
   if (task.queue === 'creator') {
-    validateAdditions(board.atlas, JSON.parse(source.toString('utf8')), task.problem.id);
+    validateAdditions(board.atlas, JSON.parse(source.toString('utf8')), task);
     return source;
   }
   if (task.queue === 'librarian') {
@@ -419,10 +512,10 @@ function destination({ repo, base, user }) {
 }
 
 function submit(session, board, issue, task, existing, branch) {
-  const { file: path, node, problem } = task;
+  const { file: path, node, problem, subproblem } = task;
   const source = checkedFile(task, board);
   const title = queues[task.queue].title + ': ';
-  const target = problem || node;
+  const target = subproblem || problem || node;
   requireThat(branchTip(session) === board.sha, 'Upstream changed during checking. Retry with the latest files.');
   const dest = destination(session);
   const remote = 'repos/' + dest.full_name;
@@ -450,22 +543,89 @@ function submit(session, board, issue, task, existing, branch) {
     requireThat(branchTip(session) === board.sha, 'Upstream changed. Refresh the task before opening a PR.');
   }
   const description = problem ? 'Problem: ' + problem.id : 'Node: ' + node.id + '\n\nEngine: ' + node.engine;
+  const scope = subproblem ? description + '\n\nSubproblem: ' + subproblem.id : description;
   const pr = existing || api(session.base + '/pulls', 'POST', {
-    title: (title + (problem ? problem.name : node.title)).slice(0, 180), head, base: session.repo.default_branch,
-    body: ['Closes #' + issue.number, description].join('\n\n'),
+    title: (title + (problem ? target.name : node.title)).slice(0, 180), head, base: session.repo.default_branch,
+    body: ['Closes #' + issue.number, scope].join('\n\n'),
   });
   return { url: pr.html_url, number: pr.number, branch };
 }
 
+function reviewState({ base, user }, pr) {
+  const latest = new Map();
+  for (const review of pages(base + '/pulls/' + pr.number + '/reviews', '')) {
+    if (review.user?.type === 'User' && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)) {
+      latest.set(review.user.id, review);
+    }
+  }
+  for (const review of latest.values()) {
+    if (review.user.id === user.id || review.state !== 'CHANGES_REQUESTED') continue;
+    const permission = api(base + '/collaborators/' + encodeURIComponent(review.user.login) + '/permission');
+    requireThat(!['admin', 'maintain', 'write'].includes(permission.permission)
+      && !permission.user?.permissions?.push, 'Resolve ' + review.user.login + "'s requested changes first.");
+  }
+  const own = latest.get(user.id);
+  return own?.state === 'APPROVED' && own.commit_id === pr.head.sha;
+}
+
+function handleReview(session, issue, command, decision) {
+  const { repo, user, base } = session;
+  const reservation = receipt(issue);
+  const path = base + '/pulls/' + reservation.id;
+  const pr = api(path);
+  if (command === 'status') {
+    return { ...reservation, state: issue.state, pullRequest: pr.html_url, head: pr.head.sha,
+      pullRequestState: pr.merged ? 'merged' : pr.state };
+  }
+  requireThat(command === 'check' || command === 'review',
+    'Use check to inspect this pull request and send the recommendation to your maintainer.');
+  requireThat(pr.state === 'open', 'The reserved pull request is closed.');
+  const task = reviewTask(session, pr);
+  requireThat(task && issue.body.split(/\r?\n/).includes('Target: ' + task.fingerprint),
+    'Pull request changed. Release this reservation and inspect the latest revision.');
+  requireThat(activeLeases(base).get(task.key)?.number === issue.number, 'This review reservation is inactive.');
+  if (command === 'check') return { ...reservation, ...task };
+
+  requireThat(['approve', 'reject'].includes(decision), 'An explicit --decision approve or --decision reject is required.');
+  requireThat(user.type === 'User' && repo.permissions?.push, 'Only maintainers with write access may decide.');
+  function assertCurrent() {
+    const current = api(path);
+    requireThat(current.state === 'open' && current.head.sha === task.head && current.base.ref === task.targetBranch,
+      'The pull request changed during review. Inspect it again.');
+  }
+
+  if (decision === 'approve') {
+    requireThat(pr.user.id !== user.id, 'A different maintainer must approve your own pull request.');
+    requireThat(!pr.draft, 'Wait for the author to mark the pull request ready for review.');
+    if (!reviewState(session, pr)) {
+      assertCurrent();
+      const approval = api(path + '/reviews', 'POST', { event: 'APPROVE', commit_id: task.head });
+      requireThat(approval.state === 'APPROVED' && approval.commit_id === task.head, 'Approval was not recorded for this revision.');
+    }
+    assertCurrent();
+    const result = api(path + '/merge', 'PUT', { sha: task.head });
+    requireThat(result.merged, result.message || 'Approval recorded. Check GitHub before retrying the merge.');
+  } else {
+    assertCurrent();
+    const closed = api(path, 'PATCH', { state: 'closed' });
+    requireThat(closed.state === 'closed' && !closed.merged && closed.head.sha === task.head,
+      'Unexpected pull request state. Inspect the result on GitHub.');
+  }
+  api(base + '/issues/' + issue.number, 'PATCH', { state: 'closed' });
+  return { url: pr.html_url, head: task.head, state: decision === 'approve' ? 'merged' : 'closed' };
+}
+
 async function run() {
   const { values, positionals: [command, arg, ...extra] } = parseArgs({
-    options: { model: { type: 'string' }, queue: { type: 'string', default: 'prove' } },
+    options: {
+      model: { type: 'string' }, queue: { type: 'string', default: 'prove' }, decision: { type: 'string' },
+    },
     allowPositionals: true,
   });
-  const commands = ['attach', 'tasks', 'next', 'check', 'submit', 'status', 'release'];
+  const commands = ['attach', 'tasks', 'next', 'check', 'submit', 'status', 'release', 'review'];
   requireThat(commands.includes(command) && !extra.length,
-    'Usage: node scripts/agent.mjs attach | tasks | next [ID] --model MODEL | check N | submit N | status [N] | release N');
-  requireThat(Object.hasOwn(queues, values.queue), 'Select --queue prove, english, librarian, creator or mapmaker.');
+    'Usage: node scripts/agent.mjs attach | tasks | next [ID] --model MODEL | check N | submit N | status [N] | release N | review N --decision approve|reject');
+  requireThat(Object.hasOwn(queues, values.queue), 'Select --queue prove, english, librarian, mapreview, creator or mapmaker.');
   const session = connect();
   const { repo, user, base } = session;
   if (command === 'attach') {
@@ -480,11 +640,15 @@ async function run() {
   const issuePath = base + '/issues/' + arg;
   const issue = api(issuePath);
   const key = leaseId(issue);
-  requireThat(key && issue.user.id === user.id, 'Expected one of your ProofAtlas reservations.');
+  const mapReview = key?.startsWith('mapreview/');
+  requireThat(key && (issue.user.id === user.id || (mapReview && command === 'review')),
+    'Expected a valid ProofAtlas reservation.');
+  requireThat(command !== 'review' || mapReview, 'Only mapreview reservations accept a decision.');
   if (command === 'release') {
     if (issue.state === 'open') api(issuePath, 'PATCH', { state: 'closed' });
     return { released: issue.number };
   }
+  if (mapReview) return handleReview(session, issue, command, values.decision);
   const branch = 'proofatlas/' + key + '-' + issue.number;
   const owner = repo.permissions?.push ? repo.owner.login : user.login;
   const prs = api(base + '/pulls?state=all&head=' + encodeURIComponent(owner + ':' + branch));

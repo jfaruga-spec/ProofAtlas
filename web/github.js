@@ -39,9 +39,12 @@ export function changes(previous, draft) {
   return tree
 }
 
+// Retain the branch if creating the PR fails and the user retries in the same tab.
+const submittedBranches = new Map()
+
 export async function publish(previous, tree, token) {
   const api = async (path, method = 'GET', body) => {
-    const response = await fetch(endpoint(previous.repo) + '/git/' + path, {
+    const response = await fetch(endpoint(previous.repo) + '/' + path, {
       method,
       headers: {Accept:'application/vnd.github+json', Authorization:'Bearer ' + token, 'Content-Type':'application/json'},
       body: body && JSON.stringify(body),
@@ -51,35 +54,67 @@ export async function publish(previous, tree, token) {
     if (!response.ok) throw Error(json.message || 'GitHub could not publish this change.')
     return json
   }
-  const head = await api('ref/heads/main')
+  const head = await api('git/ref/heads/main')
   if (head.object.sha !== previous.commit) throw Error('The main branch has changed. Download your draft, then reload the latest map before publishing.')
-  const base = await api('commits/'+previous.commit)
-  const created = await api('trees','POST',{base_tree:base.tree.sha, tree})
-  const commit = await api('commits','POST',{message:'Update the ProofAtlas map and contributions',parents:[previous.commit],tree:created.sha})
-  await api('refs/heads/main','PATCH',{sha:commit.sha,force:false})
+  const base = await api('git/commits/'+previous.commit)
+  const created = await api('git/trees','POST',{base_tree:base.tree.sha, tree})
+  const commit = await api('git/commits','POST',{message:'Update the ProofAtlas map and contributions',parents:[previous.commit],tree:created.sha})
+  if (tree.some(entry => entry.path === 'atlas.json')) {
+    const key = previous.repo + '/' + previous.commit + '/' + created.sha
+    let branch = submittedBranches.get(key)
+    if (!branch) {
+      branch = 'proofatlas/map-edit/' + crypto.randomUUID()
+      await api('git/refs','POST',{ref:'refs/heads/' + branch,sha:commit.sha})
+      submittedBranches.set(key,branch)
+    } else {
+      const pulls = await api('pulls?state=open&base=main&head=' + encodeURIComponent(previous.repo.split('/')[0] + ':' + branch))
+      if (pulls.length) return pulls[0]
+    }
+    const review = await api('pulls','POST',{
+      title:'Review ProofAtlas map edits',
+      base:'main',head:branch,
+      body:'Map changes submitted from ProofAtlas. A Librarian should inspect the complete diff, including any associated proof files, before approving this revision. Close without merging to reject.'
+    })
+    submittedBranches.delete(key)
+    return review
+  }
+  await api('git/refs/heads/main','PATCH',{sha:commit.sha,force:false})
   return commit.sha
+}
+
+async function* pages(repo,path) {
+  for (let page=1;;page++) {
+    const url = endpoint(repo) + '/' + path + (path.includes('?') ? '&' : '?') + 'per_page=100&page=' + page
+    const response = await fetch(url,{cache:'no-store'})
+    if (!response.ok) throw Error('Unable to load current tasks.')
+    const rows = await response.json()
+    yield* rows
+    if (rows.length < 100) return
+  }
+}
+
+export function reviewTask(pr) {
+  return {id:String(pr.number),kind:'revision',title:'#'+pr.number+' · '+pr.title,
+    statement:'Review map edits by @'+pr.user.login,dependencies:[],problemIds:[]}
 }
 
 export async function reservations(repo) {
   const active = new Map()
-  for (const kind of ['issues','pulls']) {
-    let page = 1
-    while (true) {
-      const response = await fetch(endpoint(repo) + '/' + kind + '?state=open&per_page=100&page=' + page++)
-      if (!response.ok) throw Error('Unable to load current reservations.')
-      const rows = await response.json()
-      for (const row of rows) {
-        if (kind === 'issues') {
-          if (row.pull_request || !/^ProofAtlas reservation\r?\n/.test(row.body)) continue
-          const match = row.title.match(/^ProofAtlas lease (prove|english|librarian|creator|mapmaker) ([\da-f-]+)$/i)
-          if (match && Date.parse(row.created_at)+7200000 > Date.now()) active.set(match[1]+'/'+match[2],'Reserved')
-        } else {
-          const key = row.head.ref.match(/^proofatlas\/((prove|english|librarian|creator|mapmaker)\/[\da-f-]+)-\d+$/i)?.[1]
-          if (key) active.set(key,'In review')
-        }
-      }
-      if (rows.length < 100) break
+  const reviews = []
+  for await (const row of pages(repo,'issues?state=open')) {
+    if (row.pull_request || !/^ProofAtlas reservation\r?\n/.test(row.body)) continue
+    const match = row.title.match(/^ProofAtlas lease (prove|english|librarian|creator|mapmaker|mapreview) ([\da-f-]+)$/i)
+    if (match && Date.parse(row.created_at)+7200000 > Date.now()) active.set(match[1]+'/'+match[2],'Reserved')
+  }
+  for await (const row of pages(repo,'pulls?state=open')) {
+    if (row.base.ref !== 'main') continue
+    const key = row.head.ref.match(/^proofatlas\/((prove|english|librarian|creator|mapmaker)\/[\da-f-]+)-\d+$/i)?.[1]
+    if (key) active.set(key,'In review')
+    for await (const file of pages(repo,'pulls/'+row.number+'/files')) {
+      if (file.filename !== 'atlas.json' && file.previous_filename !== 'atlas.json') continue
+      reviews.push(reviewTask(row))
+      break
     }
   }
-  return active
+  return {active,reviews}
 }

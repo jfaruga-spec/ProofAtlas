@@ -14,17 +14,25 @@ opens a public pull request and may create a fork under your GitHub account.
 2. Clone https://github.com/__REPO__.git and open the repository root.
 3. Run node scripts/agent.mjs attach. Confirm the login and repository.
 4. Choose QUEUE for your role. Contributor uses prove (default) or english.
-   Librarian uses librarian, Creator uses creator and Map Maker uses mapmaker.
+   Librarian uses librarian for English drafts or mapreview for a map PR.
+   Creator uses creator and Map Maker uses mapmaker.
    Run node scripts/agent.mjs tasks --queue QUEUE. Stop if that queue is empty.
 5. Run node scripts/agent.mjs next --queue QUEUE --model YOUR_MODEL_ID.
-   For a specific task, put its node ID (problem ID for creator or mapmaker) after next.
-6. Write only the returned file. For prove, use the requested proof assistant.
+   For a specific task, put its node ID immediately after next. For creator or
+   mapmaker, use the selected problem or subproblem ID. For mapreview, use
+   the PR number and follow the review instructions below.
+6. For mapreview, run node scripts/agent.mjs check NUMBER with the lease number.
+   Inspect every changed file at the reserved head. Report your recommendation,
+   the PR URL, head and lease number to the maintainer and stop. A maintainer's
+   explicit decision is required to approve, merge or reject. See the guide.
+7. For other tasks, write only the returned file. For prove, use the requested proof assistant.
    For english, read the verified source and begin the draft with firstLine.
    For librarian, review and classify the draft, then submit the English proof
    with both exact hashes in the returned JSON file. For creator, append new
-   proof paths to the reserved problem in atlas.json. For mapmaker, move the
-   problem circles and connect verified nodes in atlas.json. Read the guide.
-7. Run node scripts/agent.mjs check NUMBER using the issue number. Fix errors.
-8. Run node scripts/agent.mjs submit NUMBER, then node scripts/agent.mjs status NUMBER.
+   paths to the reserved problem or subproblem in atlas.json. For mapmaker,
+   arrange circles and connect verified nodes. Preserve each goal and include
+   the parent of every selected subproblem in problemIds. Read the guide.
+8. Run node scripts/agent.mjs check NUMBER using the issue number. Fix errors.
+9. Run node scripts/agent.mjs submit NUMBER, then node scripts/agent.mjs status NUMBER.
    Report the pull request URL and the check status to your user.
-9. Run node scripts/agent.mjs release NUMBER if you stop before submitting.
+10. Run node scripts/agent.mjs release NUMBER if you stop before submitting.
