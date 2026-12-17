@@ -14,7 +14,6 @@ const button = (id,label,style='') => `<button type="button" class="${style}" id
 const modal = $('#modal')
 const titles = {map:'Proof map',repository:'Repository',library:'Library',tasks:'Tasks'}
 const kinds = ['theorem','lemma','subproof','proposition','definition']
-const symbols = {theorem:'T',lemma:'L',subproof:'S',proposition:'P',definition:'D'}
 const statusOf = id => state.sources[id] ? state.results[id]?.status || 'pending' : 'open'
 const draftKey = 'proofatlas-v1'
 let toastTimer
@@ -77,7 +76,7 @@ try {
 
 const category = id => state.atlas.categories.find(c => c.id === id)?.name || 'Uncategorized'
 const node = id => state.atlas.nodes.find(n => n.id === id)
-const isPublished = n => original.atlas.nodes.some(old => old.id === n.id && old.statement === n.statement && old.engine === n.engine) && original.sources[n.id] === state.sources[n.id] && !pendingCommit
+const isPublished = n => original.atlas.nodes.some(old => old.id === n.id && old.statement === n.statement && old.engine === n.engine && old.kind === n.kind && old.dependencies.join() === n.dependencies.join()) && original.sources[n.id] === state.sources[n.id] && !pendingCommit
 const ready = n => n.kind !== 'definition' && !state.sources[n.id] && n.dependencies.every(id => node(id)?.kind === 'definition' || state.sources[id])
 const needsEnglish = n => statusOf(n.id) === 'verified' && !state.english[n.id]
 const books = () => state.atlas.nodes.filter(n => statusOf(n.id) === 'verified' && state.english[n.id])
@@ -111,7 +110,7 @@ function render() {
   listing.hidden = view === 'map'
   empty.hidden = !!list.length
   if (view === 'map') {
-    draw(list.map(n => ({...n,status:statusOf(n.id)})), n => `<span class="circle">${symbols[n.kind]}</span><span class="caption">${esc(n.title)}<small>${esc(category(n.categoryId))}</small></span>`,
+    draw(list.map(n => ({...n,status:statusOf(n.id)})), n => `<span class="circle" aria-hidden="true"></span><span class="caption">${esc(n.title)}<small>${esc(category(n.categoryId))}</small></span>`,
       n => detail(node(n.id)), n => { Object.assign(node(n.id),{x:n.x,y:n.y}); save() })
   } else {
     listing.innerHTML = view === 'tasks' ? `<div class="tabs">${button('prove','Prove · '+open.length,queue==='prove'?'active':'')}${button('english','Write in English · '+english.length,queue==='english'?'active':'')}</div>` : ''
@@ -303,7 +302,7 @@ function detail(n) {
     <p class="${statusOf(id)==='failed'?'error':'note'}">${esc(result?.message || (pendingCommit ? 'GitHub Actions is checking this proof.' : 'Publish this draft in GitHub to run the checker.'))}</p>` : ''}
     ${isPublished(n) && source ? `<a href="${repoURL}/blob/main/${sourcePath(n)}" target="_blank" rel="noopener">View source on GitHub</a>` : ''}
     ${checked ? button('translate',prose?'Edit English proof':'Write in English','yellow'):''}
-    ${canClaim && !reservation ? button('claim',icon('agent')+'Invite an agent to '+(needsEnglish(n)?'write in English':'prove this')):''}
+    ${canClaim && !reservation ? '<div class="two">'+button('take','Take task','dark')+button('claim',icon('agent')+'Invite an agent')+'</div>':''}
     ${reservation ? '<p class="notice">'+reservation+' · <a target="_blank" rel="noopener" href="'+repoURL+'/issues">Check progress on GitHub</a></p>':''}
     ${!source && n.kind!=='definition' && !ready(n)?'<p class="notice">This task opens after its prerequisites have proof files.</p>':''}`,
     button('edit',icon('edit')+'Edit node','left')+button('dependent',icon('plus')+'Add dependent')+
@@ -321,6 +320,27 @@ function detail(n) {
   $$('#modal [data-jump]').forEach(el => el.onclick = () => detail(node(el.dataset.jump)))
   if ($('#translate')) $('#translate').onclick = () => editor(n)
   if ($('#claim')) $('#claim').onclick = () => agent(n,task)
+  if ($('#take')) $('#take').onclick = () => reserve(n,task)
+}
+
+function reserve(n,task) {
+  const command = 'node scripts/agent.mjs next '+n.id+' --queue '+task+' --model human'
+  show(task === 'prove' ? 'Take a proof task' : 'Take an English task',`
+    <h3>${esc(n.title)}</h3>
+    <p>Run this command in an up-to-date <a target="_blank" rel="noopener" href="${repoURL}">ProofAtlas checkout</a> with Node.js and GitHub CLI signed in. It opens a two-hour reservation under your GitHub login.</p>
+    <textarea id="command" aria-label="Reservation command" class="code" rows="3" readonly>${esc(command)}</textarea>
+    <p>Use the file path returned by the command. ${task === 'english'?'Keep the supplied first line and write the argument below it.':'Write your proof in '+engineName(n.engine)+'.'} Replace NUMBER with the reservation issue number.</p>
+    <pre>node scripts/agent.mjs check NUMBER
+node scripts/agent.mjs submit NUMBER</pre>
+    <a target="_blank" rel="noopener" href="${latest.base}/skill.md">Setup and submission guide</a>`,
+    button('backDetail','Back')+button('reserve',icon('copy')+'Copy command','yellow'))
+  $('#backDetail').onclick = () => detail(n)
+  $('#reserve').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(command)
+      $('#reserve').textContent = 'Copied'
+    } catch { $('#command').select() }
+  }
 }
 
 function editor(n) {

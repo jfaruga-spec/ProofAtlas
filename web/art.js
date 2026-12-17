@@ -37,13 +37,18 @@ export function orbit() {
         <circle cx="-149" r="5" fill="#22221c"/><circle cx="148" cy="-4" r="7" fill="#ffdb34" stroke-width="1.5"/></g>
       <ellipse rx="124" ry="48" transform="rotate(32)" stroke-dasharray="2 4"/>
       <g transform="rotate(-21)"><circle r="76" fill="#ffdc40" stroke-width="1.8"/>
-        <g stroke-width=".66" opacity=".8">${mesh.join('')}</g></g>
+        <g stroke-width=".66" opacity=".46">${mesh.join('')}</g></g>
       <g transform="rotate(-24)"><path d="M-149 0a149 37 0 0 0 298 0" stroke-width="1.6"/>
         <circle cx="-85" cy="30.3" r="7" fill="#fafaf8" stroke-width="1.6"/>
         <circle cx="53" cy="34.5" r="6" fill="#1e201a"/></g>
       <g transform="rotate(32)"><path d="M-124 0a124 48 0 0 0 248 0" stroke-width="1.25"/>
         <circle cx="119" cy="13.5" r="5" fill="#ffdc40" stroke-width="1.5"/></g>
       <circle cx="-112" cy="-64" r="5" fill="#fdfdfa" stroke-width="1.4"/>
+      <g stroke-width="1.85">
+        <path d="M-112-64 -51-28 -18-50 26-30 51-65 M-51-28 -12 3 26-30 62 10 M-12 3 -32 45 14 51 62 10 M-32 45 -68 62 M14 51 94 74"/>
+        <g fill="#22221c"><circle cx="-51" cy="-28" r="5.6"/><circle cx="-18" cy="-50" r="4.6"/><circle cx="26" cy="-30" r="6"/><circle cx="-32" cy="45" r="5"/></g>
+        <g fill="#fff"><circle cx="-12" cy="3" r="7"/><circle cx="51" cy="-65" r="5"/><circle cx="14" cy="51" r="6.5"/><circle cx="62" cy="10" r="5"/><circle cx="94" cy="74" r="5"/></g>
+      </g>
       <path d="M-151-20h10m-5-5v10M89-84h10m-5-5v10M134 42h9m-4.5-4.5v9M-48 94h8m-4-4v8" stroke-width="1.3"/>
     </g></svg>`
 }

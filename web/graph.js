@@ -13,6 +13,7 @@ function transform() {
   const c = center()
   $('#plane').style.transform = 'translate(' + (c.x+offset.x) + 'px,' + (c.y+offset.y) + 'px) scale(' + scale + ')'
   $('#scale').textContent = Math.round(100*scale) + '%'
+  $('#plane').classList.toggle('compact',scale < .68)
   $('#workspace').style.backgroundPosition = offset.x + 'px ' + offset.y + 'px'
 }
 
@@ -61,9 +62,9 @@ function lines() {
       const dep = byId.get(id)
       if (!dep) continue
       const angle = Math.atan2(node.y-dep.y,node.x-dep.x)
-      const x = Math.cos(angle)*31
-      const y = Math.sin(angle)*31
-      edges.push(`<path d="M${dep.x+x} ${dep.y+y} L${node.x-x} ${node.y-y}" fill="none" stroke="#82867c" stroke-width="1.7" marker-end="url(#tip)"/>`)
+      const x = Math.cos(angle)*14
+      const y = Math.sin(angle)*14
+      edges.push(`<path d="M${dep.x+x} ${dep.y+y} L${node.x-x} ${node.y-y}" fill="none" stroke="#929589" stroke-width="1.25" marker-end="url(#tip)"/>`)
     }
   }
   $('#edges').innerHTML = edges.join('')
@@ -79,7 +80,8 @@ export function draw(nodes, label, open, onMove) {
     button.dataset.id = n.id
     button.style.left = n.x + 'px'
     button.style.top = n.y + 'px'
-    button.title = n.title + ' · ' + n.status
+    button.title = n.title + ' · ' + n.kind + ' · ' + n.status
+    button.setAttribute('aria-label', button.title)
     button.innerHTML = label(n)
     button.onclick = event => {
       if (!moved || event.detail === 0) open(n)
