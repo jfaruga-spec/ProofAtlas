@@ -1,0 +1,91 @@
+name: Verify proofs and publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-atlas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install Endash
+        if: hashFiles('proofs/*.en') != ''
+        run: npm ci --ignore-scripts --prefix scripts/verifiers
+
+      - name: Install Lean 4 from the official release
+        if: hashFiles('proofs/*.lean') != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/lean"
+          curl --retry 3 -fLsS https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          echo "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1  $RUNNER_TEMP/lean.tar.zst" | sha256sum --check
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" --strip-components=1 -C "$RUNNER_TEMP/lean"
+
+      - name: Initialize an empty proof map
+        if: hashFiles('proofs/*.lean', 'proofs/*.en') == ''
+        run: node scripts/verify.mjs --report > verification.json
+
+      - name: Check submissions offline in an isolated container
+        if: hashFiles('proofs/*.lean', 'proofs/*.en') != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/lean"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --pids-limit 256 --memory 4g \
+            --user 65534:65534 --tmpfs /tmp:rw,noexec,size=128m,mode=1777 \
+            -v "$PWD:/workspace:ro" -w /workspace \
+            -v "$RUNNER_TEMP/lean:/lean:ro" -e LEAN_BIN=/lean/bin/lean \
+            node:24-bookworm node scripts/verify.mjs --report > verification.json
+
+      - name: Build the site with fresh results
+        run: node scripts/build.mjs
+
+      - name: Require valid proofs for pull requests
+        if: github.event_name == 'pull_request'
+        run: |
+          node --input-type=module <<'JS'
+          import report from './verification.json' with { type: 'json' }
+          for (const [id, result] of Object.entries(report.results)) {
+            if (result.status !== 'verified') {
+              console.error(JSON.stringify({ id, ...result }))
+              process.exitCode = 1
+            }
+          }
+          JS
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: dist
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

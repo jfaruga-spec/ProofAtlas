@@ -1,0 +1,9 @@
+dist/
+node_modules/
+verification.json
+.env*
+*.log
+.DS_Store
+.agent/
+.lean/
+.lake/

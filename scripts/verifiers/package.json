@@ -1,0 +1,9 @@
+{
+  "name": "proof-atlas-verifiers",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@hotdocx/endash-kernel": "0.1.5",
+    "@hotdocx/endash-stdlib": "0.1.5"
+  }
+}

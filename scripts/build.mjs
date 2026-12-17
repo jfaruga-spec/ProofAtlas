@@ -1,0 +1,83 @@
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, lstatSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+process.chdir(fileURLToPath(new URL('../', import.meta.url)))
+const repo = process.env.GITHUB_REPOSITORY || 'jfaruga-spec/ProofAtlas'
+const [owner, name] = repo.split('/')
+const base = 'https://' + owner.toLowerCase() + '.github.io/' + name
+const read = path => readFileSync(path, 'utf8')
+const atlas = JSON.parse(read('atlas.json'))
+const report = existsSync('verification.json')
+  ? JSON.parse(read('verification.json')) : { results: {} }
+let commit = process.env.GITHUB_SHA || ''
+if (!commit) {
+  try {
+    commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore','pipe','ignore'] }).trim()
+  } catch { /* Local development before the first commit */ }
+}
+
+const byId = new Map(atlas.nodes.map(node => [node.id, node]))
+const categories = new Map(atlas.categories.map(item => [item.id, item.name]))
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+if (byId.size !== atlas.nodes.length || categories.size !== atlas.categories.length) throw Error('Duplicate ID')
+for (const [id, title] of categories) {
+  if (!uuid.test(id) || !title?.trim()) throw Error('Invalid category')
+}
+const sources = {}
+const english = {}
+const permitted = new Set(['.gitkeep'])
+const complete = new Set()
+function visit(node, path = new Set()) {
+  if (complete.has(node.id)) return
+  if (path.has(node.id)) throw Error('Circular dependency for ' + node.title)
+  path.add(node.id)
+  for (const id of node.dependencies) {
+    if (!byId.has(id)) throw Error('Unknown dependency ' + id)
+    visit(byId.get(id), path)
+  }
+  path.delete(node.id)
+  complete.add(node.id)
+}
+for (const node of atlas.nodes) {
+  const {id, categoryId, title, kind, engine, statement, x, y} = node
+  if (!uuid.test(id) || !categories.has(categoryId) || !title.trim() || !statement.trim()
+      || !Number.isFinite(x) || !Number.isFinite(y) || !Array.isArray(node.dependencies)
+      || !['lean','endash'].includes(engine)
+      || !['lemma','theorem','subproof','definition','proposition'].includes(kind)) {
+    throw Error('Invalid node ' + id)
+  }
+  visit(node)
+  if (kind === 'definition') continue
+  const proof = id + (engine === 'lean' ? '.lean' : '.en')
+  permitted.add(proof)
+  permitted.add(id + '.md')
+  if (!existsSync('proofs/' + proof)) continue
+  const source = read('proofs/' + proof)
+  sources[id] = source
+  const hash = createHash('sha256').update(source).digest('hex')
+  const result = report.results[id]
+  if (result?.sha256 !== hash || result?.engine !== engine) delete report.results[id]
+  if (existsSync('proofs/' + id + '.md')) {
+    const [header, ...lines] = read('proofs/' + id + '.md').split(/\r?\n/)
+    const body = lines.join('\n').trim()
+    if (header === '<!-- source-sha256: ' + hash + ' -->' && body && report.results[id]?.status === 'verified') {
+      english[id] = body
+    } else if (process.env.GITHUB_EVENT_NAME === 'pull_request' && header === '<!-- source-sha256: ' + hash + ' -->' && !body) {
+      throw Error('Empty English explanation for ' + id)
+    }
+  }
+}
+if (existsSync('proofs')) for (const file of readdirSync('proofs')) {
+  if (!permitted.has(file) || !lstatSync('proofs/' + file).isFile()) throw Error('Unlinked file in proofs/ ' + file)
+}
+mkdirSync('dist', { recursive: true })
+cpSync('web', 'dist', { recursive: true })
+for (const file of ['join.txt','skill.md']) {
+  writeFileSync('dist/' + file, read(file).replaceAll('__REPO__', repo).replaceAll('__BASE_URL__', base))
+}
+writeFileSync('dist/.nojekyll', '')
+writeFileSync('dist/verification.json', JSON.stringify(report))
+writeFileSync('dist/data.json', JSON.stringify({ repo, base, commit, atlas, sources, english, results: report.results }))
+console.log('Built ' + atlas.nodes.length + ' nodes for ' + repo)

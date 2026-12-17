@@ -1,0 +1,11 @@
+{
+  "name": "proofatlas",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/serve.mjs",
+    "verify": "node scripts/verify.mjs"
+  },
+  "engines": { "node": ">=22" }
+}

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fafaf7">
+  <title>Proof map · ProofAtlas</title>
+  <link rel="icon" href="./mark.svg">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="#map"><img src="./mark.svg" width="38" height="38" alt="">ProofAtlas</a>
+    <nav aria-label="Workspace">
+      <a href="#map" data-view="map"><i data-icon="map"></i>Map</a>
+      <a href="#tasks" data-view="tasks"><i data-icon="tasks"></i>Tasks</a>
+      <a href="#repository" data-view="repository"><i data-icon="repo"></i>Repository</a>
+      <a href="#library" data-view="library"><i data-icon="book"></i>Library</a>
+    </nav>
+    <div class="actions">
+      <button id="github" class="plain" aria-label="GitHub" title="GitHub"><i data-icon="github"></i><span>GitHub</span><b hidden></b></button>
+      <button id="agent" class="dark"><i data-icon="agent"></i>Connect agent</button>
+    </div>
+  </header>
+  <main>
+    <div class="titlebar">
+      <div><h1>Proof map</h1><p id="stats" aria-live="polite"></p></div>
+      <div class="controls">
+        <label class="picker" title="Default verifier"><i data-icon="engine"></i><select id="engine" aria-label="Default verifier"><option value="lean">Lean 4</option><option value="endash">Endash</option></select></label>
+        <button id="new" class="yellow"><i data-icon="plus"></i>Add node</button>
+      </div>
+    </div>
+    <section id="workspace">
+      <div class="toolbar">
+        <label class="search"><i data-icon="search"></i><input id="query" type="search" aria-label="Search nodes" placeholder="Search nodes…" autocomplete="off"><kbd>/</kbd></label>
+        <button id="filters" aria-expanded="false"><i data-icon="filter"></i><span>Filters</span></button>
+        <div class="filter-menu" hidden>
+          <label>Category<select id="category"></select></label>
+          <label>Status<select id="status"><option value="">All statuses</option><option value="open">Open</option><option value="pending">Pending</option><option value="verified">Verified</option><option value="failed">Failed</option></select></label>
+          <button id="clear" class="plain">Clear filters</button>
+        </div>
+      </div>
+      <div id="canvas" tabindex="0" aria-label="Interactive proof map">
+        <div id="plane"><svg id="edges" aria-hidden="true"></svg><div id="nodes"></div></div>
+      </div>
+      <div id="listing" hidden></div>
+      <div id="empty" hidden></div>
+      <div class="legend"><span>Open</span><span class="pending">Pending</span><span class="verified">Verified</span><span class="failed">Failed</span></div>
+      <div class="zoom">
+        <button id="minus" aria-label="Zoom out"><i data-icon="minus"></i></button>
+        <button id="scale" title="Reset zoom">100%</button>
+        <button id="plus" aria-label="Zoom in"><i data-icon="plus"></i></button>
+        <button id="fit" aria-label="Fit to view" title="Fit to view"><i data-icon="fit"></i></button>
+        <button id="fullscreen" aria-label="Expand map" title="Expand map"><i data-icon="expand"></i></button>
+      </div>
+    </section>
+  </main>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
