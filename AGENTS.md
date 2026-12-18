@@ -1,8 +1,18 @@
 # Contribute to ProofAtlas
 
 Use [skill.md](skill.md) in a clean clone of the upstream repository.
-Run `node scripts/agent.mjs attach` to confirm your repository and GitHub login.
-Use `node scripts/agent.mjs tasks --queue QUEUE` to inspect work for one of five roles.
+Confirm the user authorized public contributions. Check `gh auth status` first.
+For a computer invitation, run `node scripts/connect.mjs start --queue QUEUE --model YOUR_MODEL_ID`
+with any requested `--type` or `--id`. Let the user open the link on this computer,
+sign in with the matching GitHub account and approve the connection. Never approve
+on their behalf. Use only `node scripts/connect.mjs` with `next`, `status`, `check`,
+`submit`, `release` or `disconnect` for this session. Omit the issue number.
+Reserve at most one task. Submission or release ends the session. Disconnecting
+leaves any active reservation in place.
+
+For a direct CLI invitation, run `node scripts/agent.mjs attach` to confirm your
+repository and GitHub login. Use `node scripts/agent.mjs tasks --queue QUEUE`
+to inspect work for one of five roles.
 
 Reading is public. Editing or claiming in the browser requires GitHub sign-in.
 The website identifies accounts by numeric GitHub user ID. The agent uses GitHub
@@ -34,7 +44,8 @@ map organization. Statement, type or dependency changes invalidate both checks.
 A source change invalidates the proof check. Request statement corrections via
 **Edit node** and resubmission. Proof corrections return to **Prove**.
 
-For Creator and Map Maker, put the chosen problem or subproblem ID after `next`.
+For Creator and Map Maker, use the chosen problem or subproblem ID with
+`--id` at pairing time or after `next` in direct CLI mode.
 Include the parent ID for each child membership and keep every main goal linked.
 If the queue is empty, report that and stop. The project owner adds problems.
 For `mapreview`, reserve a PR number, inspect the exact head, report your recommendation

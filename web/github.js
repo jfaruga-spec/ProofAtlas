@@ -40,10 +40,10 @@ export function changes(previous, draft) {
 }
 
 export async function connectAccount(repo, token) {
-  if (!token || /\s/.test(token)) throw Error('Enter a GitHub access token.')
+  if (!token || /\s/.test(token)) throw Error('Sign in with GitHub first.')
   const read = async url => {
     const response = await fetch(url,{headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json'},redirect:'error',cache:'no-store'})
-    if (!response.ok) throw Error('GitHub could not verify this account. Check the token and its repository access.')
+    if (!response.ok) throw Error('GitHub could not verify this account. Sign in again or check repository access.')
     return response.json()
   }
   const [user,repository] = await Promise.all([read('https://api.github.com/user'),read(endpoint(repo))])

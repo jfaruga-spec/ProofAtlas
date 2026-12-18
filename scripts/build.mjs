@@ -195,6 +195,10 @@ writeFileSync('dist/.nojekyll', '')
 writeFileSync('dist/verification.json', JSON.stringify(report))
 const snapshot = JSON.stringify({
   repo, base, commit, atlas, sources, english, draftHashes, reviews, checks,
+  oauth: {
+    clientId:process.env.PROOFATLAS_CLIENT_ID || '',
+    exchange:process.env.PROOFATLAS_EXCHANGE || ''
+  },
   trackedTexts: trackedTexts.sort(), results: report.results
 })
 writeFileSync('dist/data.json', snapshot)

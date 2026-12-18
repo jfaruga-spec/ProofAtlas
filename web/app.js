@@ -1,3 +1,4 @@
+import { settings, beginLogin, receiveLogin, redeem, pairing, authorizeComputer } from './oauth.js'
 import { mountMini, localMap } from './mini.js'
 import { taskQueues, mapEdits } from './tasks.js'
 import { icon, orbit } from './art.js'
@@ -136,54 +137,111 @@ function profile() {
     <p><strong>${account.admin?'Admin':'Member'}</strong> · GitHub ID ${id}</p>
     <p>${account.admin?'Your own completed proofs skip the Checker queue. Lean 4 or Endash still verifies each source.':'Take a task or connect your agent using the same GitHub account.'}</p>
     <p class="note">${records.filter(r=>r.proposerId===id).length} proposals · ${records.filter(r=>r.solver?.id===id).length} proofs · ${records.filter(r=>[r.statement,r.proof].some(v=>v?.id===id && !v.admin)).length} nodes reviewed</p>
-    <p class="note">Drafts are saved separately on this device. Your access token is cleared when you sign out or reload this page.</p>
+    <p class="note">Drafts are saved separately on this device. Your session ends when you sign out or reload this page.</p>
     <a target="_blank" rel="noopener" href="https://github.com/${encodeURIComponent(account.login)}">View GitHub profile ↗</a>`,
     button('signOut','Sign out','plain left')+button('openGitHub','Repository','dark'))
   $('#openGitHub').onclick = github
-  $('#signOut').onclick = () => {
-    db?.close()
-    db = account = pendingCommit = null
-    credential = ''
-    edited = false
-    original = latest
-    state = clone(latest)
-    $('#draftBar').hidden = $('#github b').hidden = $('#storageNote').hidden = true
-    accountLabel()
-    route()
-    toast('Signed out.')
+  $('#signOut').onclick = () => signOut('Signed out.')
+}
+
+let signingIn = false
+let expiryTimer
+function signOut(message) {
+  clearTimeout(expiryTimer)
+  db?.close()
+  db = account = pendingCommit = null
+  credential = ''
+  edited = false
+  original = latest
+  state = clone(latest)
+  $('#draftBar').hidden = $('#github b').hidden = $('#storageNote').hidden = true
+  accountLabel()
+  route()
+  toast(message)
+}
+
+async function signIn(switchAccount = false) {
+  if (account) return profile()
+  if (signingIn) return
+  const config = settings(latest)
+  if (!config) return toast('GitHub sign-in is awaiting configuration by the repository owner.')
+  if (location.origin+location.pathname!==config.callback) {
+    const target = new URL(config.callback)
+    target.hash = location.hash
+    return location.assign(target)
+  }
+  signingIn = true
+  try {
+    const destination = new URL(await beginLogin(config,location.hash,queue))
+    if (switchAccount===true) destination.searchParams.set('prompt','select_account')
+    location.assign(destination.href)
+  } catch {
+    signingIn = false
+    toast('Could not start GitHub sign-in. Allow session storage and try again.')
   }
 }
 
-function signIn() {
-  if (account) return profile()
-  show('Connect GitHub',`
-    <p>Your GitHub profile is your ProofAtlas account. Connect to edit the map, submit proofs or take a task.</p>
-    <label>GitHub access token<input type="password" id="access" autocomplete="off" spellcheck="false" autofocus placeholder="Fine-grained GitHub token"></label>
-    <p class="note">Create a <a target="_blank" rel="noreferrer" href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a>. Public read access is enough to sign in. To publish from this page, repository writers need Contents and Pull requests read and write access for ProofAtlas.</p>
-    <p class="note">Sent directly to GitHub. Kept in memory until you sign out or reload. Never enter your GitHub password.</p>
-    <p class="error" id="error" hidden></p>`,button('connect',icon('github')+'Connect GitHub','dark'))
-  $('#access').onkeydown = event => { if (event.key==='Enter') $('#connect').click() }
-  const input = $('#access')
-  modal.addEventListener('close',()=>{input.value=''}, {once:true})
-  $('#connect').onclick = async event => {
+async function finishSignIn(attempt) {
+  signingIn = true
+  $('#account').disabled = true
+  $('#account').innerHTML = icon('github')+'<span>Signing in…</span>'
+  try {
+    if (attempt.error) return toast(attempt.error)
+    const {token,expiresIn} = await redeem(settings(latest),attempt)
+    const confirmed = await connectAccount(latest.repo,token)
+    account = confirmed
+    credential = token
+    const seconds = Math.min(8*3600,expiresIn>0 ? expiresIn : 8*3600)
+    expiryTimer = setTimeout(()=>signOut('Your GitHub session expired. Sign in again.'),seconds*1000)
+    pendingCommit = getPreference('awaiting/'+accountKey())
+    await restoreDraft()
+    if (account!==confirmed) return
+    render()
+    toast('Signed in as @'+confirmed.login+' · '+(confirmed.admin?'Admin':'Member'))
+  } catch {
+    toast('GitHub sign-in failed. Try again or check the app installation.')
+  } finally {
+    signingIn = false
+    $('#account').disabled = false
+    accountLabel()
+    if (location.hash.startsWith('#pair/')) showPairing()
+  }
+}
+
+function showPairing() {
+  const request = pairing(location.hash,roles)
+  const cancel = () => {
+    history.replaceState(null,'',location.pathname+'#map')
+    route()
+  }
+  if (!request) {
+    cancel()
+    return toast('Invalid pairing link. Start a new connection from your computer.')
+  }
+  const {login,userId,model,queue:lane,type,id} = request
+  const mismatch = account && (account.id!==userId || account.login!==login)
+  const target = id && (node(id)?.title || child(id)?.name || problem(id)?.name || (lane==='mapreview'?'Pull request #'+id:id))
+  show('Connect computer',`
+    <p>Authorize <strong>${esc(model)}</strong> on this computer to work as <strong>@${esc(login)}</strong> on ${esc(latest.repo)}.</p>
+    <div class="notice"><strong>${esc(roleNames[roleFor(lane)])} · ${esc(roles[lane].tab)}</strong>${type?' · '+esc(cap(type)):''}<br>${target?esc(target):'Next available task'}</div>
+    <p>One task · Up to two hours. ${lane==='mapreview'?'Your agent can prepare a recommendation for review.':'Your agent can reserve a task and submit its work using your local GitHub CLI account.'}</p>
+    <p class="note">Only continue if you started this connection on this computer. The link opens a local confirmation page. Ending the session leaves your GitHub CLI signed in.</p>
+    <p class="error" id="error" ${mismatch?'':'hidden'}>${mismatch?'Signed in as @'+esc(account.login)+'. Use the same GitHub account as your computer.':''}</p>`,
+    button('cancelPair','Cancel','plain left')+button('authorizePair',icon('github')+(mismatch?'Switch account':account?'Approve computer':'Sign in with GitHub'),'dark'))
+  $('#cancelPair').onclick = $('#close').onclick = cancel
+  modal.oncancel = () => { modal.oncancel = null; cancel() }
+  modal.addEventListener('close',()=>{ modal.oncancel = null },{once:true})
+  $('#authorizePair').onclick = async event => {
+    if (mismatch) { signOut('Choose the same GitHub account as your computer.'); return signIn(true) }
+    if (!account) return signIn()
     const control = event.currentTarget
-    const token = $('#access').value.trim()
-    $('#access').value = ''
+    const identity = account
     control.disabled = true
     try {
-      const confirmed = await connectAccount(latest.repo,token)
-      if (!modal.open || !control.isConnected) return
-      account = confirmed
-      credential = token
-      pendingCommit = getPreference('awaiting/'+accountKey())
-      accountLabel()
-      modal.close()
-      await restoreDraft()
-      if (account!==confirmed) return
-      render()
-      toast('Signed in as @'+confirmed.login+' · '+(confirmed.admin?'Admin':'Member'))
-    } catch (error) {
-      if (control.isConnected) fail(error.message)
+      const url = await authorizeComputer(settings(latest),credential,request)
+      if (account===identity && control.isConnected && modal.open) location.replace(url)
+    } catch {
+      if (control.isConnected) fail('Could not authorize this computer. Start a new connection and check your GitHub account.')
     } finally { control.disabled = false }
   }
 }
@@ -752,6 +810,7 @@ function route() {
   modal.close()
   clearFilters()
   if (view === 'tasks' || scoped()) refreshTasks()
+  if (page==='pair' && !signingIn) showPairing()
 }
 
 function refreshTasks() {
@@ -1149,21 +1208,33 @@ function editor(n) {
 }
 
 function agent(n,task=queue) {
-  if (!account) return signIn()
+  let paired = !!settings(latest)
   const join = latest.base+'/join.txt'
   show('Connect your agent',`
-    <p>Paste this invitation into Codex, Claude Code, Cursor or another coding agent with terminal access.</p>
+    <div class="tabs pairModes" role="group" aria-label="Connection method">
+      ${button('computer','Connect computer')}${button('direct','Direct CLI')}
+    </div>
+    <p id="connectionNote"></p>
     ${n?'<p class="notice">'+esc(n.title)+'</p>':''}
-    <label>Agent role<select id="role" ${n?'disabled':''}>${Object.entries(roleNames).map(([id,title])=>option(id,title,roleFor(task))).join('')}</select></label>
+    <div class="two"><label>Agent role<select id="role" ${n?'disabled':''}>${Object.entries(roleNames).map(([id,title])=>option(id,title,roleFor(task))).join('')}</select></label>
     <label id="laneLabel">Task<select id="lane" ${n?'disabled':''}>${['prove','english'].map(id=>option(id,roles[id].tab,task)).join('')}</select></label>
     <label id="inviteTypeLabel">Task type<select id="inviteType" ${n?'disabled':''}>${taskTypeOptions(n ? proofType(n) : selectedType(),true)}</select></label>
+    </div>
     <p class="note" id="roleAction"></p>
-    <textarea id="invitation" class="code" rows="6" readonly aria-label="Agent invitation"></textarea>
-    <p class="note">Your agent uses GitHub CLI to reserve one task for two hours and submits its work as a pull request. The reservation lists your GitHub login and model. Your own agent's usage limits apply.</p>
+    <label>Paste into your coding agent
+    <textarea id="invitation" class="code" rows="5" readonly aria-label="Agent invitation"></textarea></label>
+    <p class="note">Use a trusted agent with Git, Node.js and GitHub CLI. Reservations show your GitHub login and model publicly. Your AI provider’s limits apply.</p>
     <p><a target="_blank" rel="noopener" href="${join}">Read join.txt</a> · <a target="_blank" rel="noopener" href="${latest.base}/skill.md">Agent guide</a></p>`,
     button('copy',icon('copy')+'Copy invitation','yellow'))
+  $('#computer').disabled = !settings(latest)
+  $('#computer').onclick = () => { paired = true; $('#lane').onchange() }
+  $('#direct').onclick = () => { paired = false; $('#lane').onchange() }
   $('#role').onchange = $('#lane').onchange = $('#inviteType').onchange = () => {
     $('#copy').innerHTML = icon('copy')+'Copy invitation'
+    for (const [mode,selected] of [['computer',paired],['direct',!paired]]) {
+      $('#'+mode).classList.toggle('active',selected)
+      $('#'+mode).setAttribute('aria-pressed',String(selected))
+    }
     const role = $('#role').value
     const lanes = roleLanes[role] || [role]
     const lane = lanes.includes($('#lane').value)?$('#lane').value:lanes.includes(task)?task:lanes[0]
@@ -1174,7 +1245,18 @@ function agent(n,task=queue) {
     const restriction = type ? ' Pass --type '+type+' to the next command.' : ''
     $('#roleAction').textContent = roles[lane].action + (type ? ' '+taskTypes[type] : '')
     const target = n ? ' for '+(n.kind==='revision'?'pull request ':['problem','subproblem'].includes(n.kind)?n.kind+' ':'node ')+n.id : ''
-    $('#invitation').value = 'Join ProofAtlas using '+join+'. Use my GitHub CLI account to reserve one task in the '+lane+' queue'+target+'.'+restriction+' '+roles[lane].action+(lane==='mapreview'?' Do not approve, merge or close it without explicit authorization.':' Check your work and submit it for review.')+' If the task is unavailable, stop.'
+    const ending = lane==='mapreview' ? 'Report your recommendation to me and disconnect. Do not approve or merge the PR.' : 'Verify with node scripts/connect.mjs check and send the finished work for review using node scripts/connect.mjs submit.'
+    const args = ' --queue '+lane+' --model YOUR_MODEL_ID'+(type?' --type '+type:'')+(n?' --id '+n.id:'')
+    const direct = 'Use the Direct CLI instructions in '+join+'. Use my GitHub CLI account to reserve one task in the '+lane+' queue'+target+'.'+restriction+' '+roles[lane].action+(lane==='mapreview'?' Do not approve, merge or close it without explicit authorization.':' Check your work and submit it for review.')+' If the task is unavailable, stop.'
+    $('#invitation').value = paired ? [
+      'Work on one ProofAtlas task with my local GitHub CLI account. Use a clean clone of '+repoURL+'.git on this computer. Read AGENTS.md and skill.md. Never print credentials or ask me for tokens.',
+      'Replace YOUR_MODEL_ID with your actual model ID. Run node scripts/connect.mjs start'+args+' in the background. Show me its private pairing link and wait for my approval. If gh needs to sign in, ask me to use gh auth login --web.',
+      'After approval, run node scripts/connect.mjs next. If no task is available, disconnect and stop. Otherwise work only on the assigned task. '+roles[lane].action+' '+ending,
+      'Use node scripts/connect.mjs release to give up a reservation or node scripts/connect.mjs disconnect to end the session. Never bypass the session with direct commands.'
+    ].join('\n\n') : direct
+    $('#connectionNote').textContent = paired
+      ? 'Open the link your agent gives you on this computer within 10 minutes. Sign in with the same GitHub account as your CLI and approve one task. The connection lasts up to two hours.'
+      : 'Your agent reserves work directly with your GitHub CLI account. This route runs without browser pairing.'
   }
   $('#lane').replaceChildren()
   $('#lane').onchange()
@@ -1338,6 +1420,12 @@ document.addEventListener('keydown',event => {
 })
 function start(data) {
   latest = normalize(data)
+  const attempt = receiveLogin(settings(latest),new URL(location.href))
+  if (attempt) {
+    signingIn = true
+    history.replaceState(null,'',location.pathname+(attempt.hash || '#map'))
+    if (Object.hasOwn(roles,attempt.queue)) queue = attempt.queue
+  }
   original = latest
   state = clone(original)
   repoURL = 'https://github.com/'+latest.repo
@@ -1345,6 +1433,7 @@ function start(data) {
   route()
   if ($('#startup')) $('#startup').hidden = true
   accountLabel()
+  if (attempt) finishSignIn(attempt)
 }
 
 // Published pages include the complete snapshot. Retain the JSON entry point

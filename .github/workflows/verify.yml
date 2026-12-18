@@ -66,6 +66,8 @@ jobs:
       - name: Build the site with fresh results
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          PROOFATLAS_CLIENT_ID: ${{ vars.PROOFATLAS_CLIENT_ID }}
+          PROOFATLAS_EXCHANGE: ${{ vars.PROOFATLAS_EXCHANGE }}
         run: node scripts/build.mjs
 
       - name: Require valid proofs for pull requests

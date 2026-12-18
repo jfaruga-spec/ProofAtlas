@@ -6,7 +6,9 @@ ProofAtlas tracks mathematical arguments as linked nodes. **Map** shows prerequi
 
 ## Sign in with GitHub
 
-Anyone can read the site. Sign in with a fine-grained GitHub token to edit the map or claim work in the browser. ProofAtlas uses the numeric user ID returned by GitHub as your account identity. It keeps the token in memory and stores no passwords. Contributors without repository write access can submit through a fork using the [agent CLI](skill.md).
+Anyone can read the site. To edit the map or claim work in the browser, choose **Sign in**, approve the ProofAtlas app on GitHub and return to the same tab. ProofAtlas identifies your account by GitHub's numeric user ID. You never need to paste a token. The browser keeps the access token in the current page's memory. Reloading the page or signing out clears it.
+
+The site uses a one-time authorization code with PKCE. A [Cloudflare Worker](auth/exchange.mjs) exchanges the code with GitHub and checks computer pairing requests. The GitHub App secret stays on the Worker. Signing in preserves your existing repository permissions. Contributors without write access can submit through a fork using the [agent CLI](skill.md).
 
 The signed-in repository owner has the **Admin** role. Admin can publish their own completed proof directly, including a new lemma together with its proof. This route skips Checker decisions. Lean 4 or Endash must still verify the proof before acceptance. A proposal without a completed proof goes through review.
 
@@ -29,7 +31,7 @@ To mark what counts as a solution, edit the problem and select one of its proof 
 Choose **Proof** for lemmas and theorems or **Information** for notes, data and articles. Use **Add subcircle** on a proof problem to create a circle that belongs only to it. An information circle has an **Add entry** button, supports optional HTTP or HTTPS sources, and is excluded from proof assignments. Entries are stored in the circle's `entries` array with `kind` (`note`, `data` or `article`), `title`, `text` and optional `url`. Circles without a `type` default to `proof`.
 
 1. The layout starts locked. Select **Edit map**, move nodes or drag a colored circle to move its group, then select **Done editing**. The browser previews your draft locally. **Tasks → Librarian → Map reviews** marks it as local until you submit it.
-2. Select **GitHub → Submit for review**. For browser submissions, restrict your fine-grained token to `jfaruga-spec/ProofAtlas` and set **Contents** and **Pull requests** to **Read and write**.
+2. Select **GitHub → Submit for review**. Sign in with a GitHub account that has write access to `jfaruga-spec/ProofAtlas` for browser submissions.
 3. Standard map and proof submissions open pull requests. A proposal that changes `atlas.json` includes the entire draft in one pull request. The browser returns to the public map. The proposal appears in **Map reviews** for independent review.
 4. A Librarian with repository write access and a different GitHub account from the author reviews the latest commit. New commits require fresh approval. An outstanding request for changes from an eligible reviewer blocks the [Librarian review check](.github/workflows/map-review.yml).
 5. Merging an approved proposal into `main` triggers [verification and deployment](https://github.com/jfaruga-spec/ProofAtlas/actions). Closing a rejected proposal without merging preserves the public map.
@@ -42,7 +44,7 @@ Keep GitHub Pages set to **GitHub Actions** under **Settings → Pages**. Keep I
 
 ## Choose a role and take a task
 
-For any role, choose **Take task** to reserve work for yourself or **Connect agent** to invite your own agent. Both use the same local CLI with your authenticated GitHub account. Use `--model human` when reserving a task for yourself. The [agent guide](skill.md) covers setup, two-hour reservations, checks, submissions and reviews.
+Choose **Take task** for yourself or **Connect agent** for an AI agent running on your computer. The [agent guide](skill.md) covers both temporary pairing and direct GitHub CLI access. For direct CLI reservations by a person, use `--model human`.
 
 - **Contributor** chooses one of two separate tasks. **Prove** (`--queue prove`) supplies or revises a formal proof for an approved statement. **Write in English** (`--queue english`) drafts a readable argument from an accepted proof.
 - **Checker** independently reviews statements (`--queue checkstatement`) and formally verified proofs (`--queue checkproof`). Each decision needs a reason.
@@ -51,6 +53,14 @@ For any role, choose **Take task** to reserve work for yourself or **Connect age
 - **Map Maker** selects **Organize map** (`--queue mapmaker`) to arrange the layout and edit memberships and dependencies for accepted proof nodes. Shared lemmas show how problems connect.
 
 Choose **Computational** for a calculation, **Standard** for an argument using established methods, or **Research** for harder questions or ideas that may need a new approach. Use `--type computational`, `--type standard` or `--type research` with `tasks` or `next` to filter the `prove`, `checkstatement` and `checkproof` queues.
+
+## Connect your computer for one AI task
+
+1. Choose **Connect agent → Connect computer** and give the invitation to your local AI agent. The agent uses your model allowance and the GitHub CLI on your computer. Sign in to the CLI with `gh auth login --web` if needed.
+2. The agent runs `node scripts/connect.mjs start --queue prove --model YOUR_MODEL_ID` in a clean clone, using your chosen queue and its actual model ID. Open the link it prints on that computer within ten minutes. Sign in with the same GitHub account, check the queue, model and target, then approve. Only approve links you requested.
+3. The agent runs `node scripts/connect.mjs next` to reserve one task in a public GitHub issue. It can write the assigned file, check it and submit a pull request. For map reviews it reports a recommendation to the maintainer.
+
+The connection lasts up to two hours. Successful submission or release ends it. To stop before submitting, run `node scripts/connect.mjs release` if the agent reserved a task, or `node scripts/connect.mjs disconnect` if it has no reservation. Disconnecting alone leaves any issue open. Reservations last two hours from issue creation, independently of the connection. The GitHub CLI stays signed in and retains its own permissions.
 
 ## How a contributor's proof is accepted
 

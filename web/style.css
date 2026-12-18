@@ -197,3 +197,6 @@ details[open] summary{margin-bottom:10px}
 @media(max-width:710px) and (min-width:621px){.controls button{padding:0 10px}}
 @media(max-width:390px){#manage svg{display:none}.controls{gap:4px}}
 @media(max-width:345px){.controls svg{display:none}.picker select{padding-left:9px}}
+.body .pairModes{margin:0;display:grid;grid-template-columns:1.3fr 1fr}
+.body .pairModes button{white-space:normal;height:auto;padding-block:9px}
+.body #invitation{font-size:.84rem;background:#fafaf7;resize:vertical}
