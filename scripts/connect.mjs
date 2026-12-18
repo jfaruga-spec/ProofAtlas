@@ -97,14 +97,38 @@ async function verify(ticket, request, fetcher) {
 function callbackPage(res) {
   const nonce = randomBytes(18).toString('base64');
   res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'nonce-" + nonce +
-    "'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    "'; style-src 'nonce-" + nonce + "'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.end('<!doctype html><title>ProofAtlas</title><p id="result">Verifying approval…</p><script nonce="' + nonce + '">' +
-    "const ticket = location.hash.slice(1); history.replaceState(null,'','/approve');" +
-    "const result = document.getElementById('result');" +
-    "fetch('/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket})})" +
-    ".then(r => {if(!r.ok) throw Error(); result.textContent='Connected. Return to your agent.'})" +
-    ".catch(() => {result.textContent='Connection failed. Check the pairing link and GitHub account.'})</script>");
+  res.end(`<!doctype html><html lang="en"><meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect computer · ProofAtlas</title>
+  <style nonce="${nonce}">
+    body{margin:0;min-height:100svh;display:grid;place-items:center;background:#0b0e12;color:#f4f2e9;font:16px/1.6 system-ui}
+    main{max-width:27rem;padding:clamp(24px,6vw,46px);margin:18px;border:1px solid #303338;border-radius:20px;background:#14171c}
+    header{display:flex;align-items:center;gap:14px;font:600 24px Georgia}
+    i{display:block;width:32px;height:32px;border:1px dashed #ffdb3d;border-radius:50%;box-shadow:inset 0 0 0 8px #14171c;background:#ffdb3d}
+    h1{font:normal clamp(30px,5vw,40px)/1.16 Georgia;margin:38px 0 14px}
+    p{margin:0;color:#b9bdc3}small{display:block;color:#ffdb3d;margin-top:30px}
+  </style>
+  <main><header><i aria-hidden="true"></i>ProofAtlas</header>
+  <section role="status" aria-live="polite"><h1 id="title">Checking approval…</h1>
+  <p id="result">Keep this tab open while your computer verifies the request.</p></section>
+  <small>Local connection · 127.0.0.1</small></main>
+  <script nonce="${nonce}">
+    const ticket = location.hash.slice(1);
+    history.replaceState(null,'','/approve');
+    const result = document.getElementById('result');
+    const heading = document.getElementById('title');
+    fetch('/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket})})
+      .then(r=>{
+        if (!r.ok) throw Error();
+        heading.textContent = 'Computer approved';
+        result.textContent = 'You can close this tab and return to your coding agent. Approval covers one task for up to two hours.';
+      }).catch(()=>{
+        heading.textContent = 'Connection failed';
+        result.textContent = 'Check that your browser and GitHub CLI use the same account. Ask your agent to start again with a fresh link.';
+      });
+  </script></html>`);
 }
 
 function pair(scope, { identify, session, print, fetcher, serverFactory = createServer }) {

@@ -165,3 +165,28 @@ test('uncertain reservation blocks retries, map review cannot merge or submit', 
   await assert.rejects(connect(['submit'], deps), /maintainer/);
   await assert.rejects(connect(['review', '--decision', 'approve'], deps), /Use start/);
 });
+
+test('a real loopback listener accepts the signed scope once and closes', async () => {
+  const deps = mock();
+  let resolveUrl;
+  const url = new Promise(resolve => { resolveUrl = resolve; });
+  deps.print = resolveUrl;
+  let request;
+  deps.fetcher = async target => target.endsWith('/data.json')
+    ? Response.json({ oauth: { exchange } })
+    : Response.json({ request, expiresAt: Date.now() + 60_000 });
+  const ready = connect(start, deps);
+  const link = await Promise.race([url,ready]);
+  request = JSON.parse(Buffer.from(link.split('#pair/')[1], 'base64url'));
+  const origin = 'http://127.0.0.1:' + request.port;
+  const endpoint = origin + '/approve';
+  const page = await fetch(endpoint);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Computer approved/);
+  const result = await fetch(endpoint, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ticket}) });
+  assert.equal(result.status, 204);
+  assert.equal((await ready).connected, true);
+  await assert.rejects(fetch(endpoint));
+  assert.deepEqual(deps.calls, []);
+});
