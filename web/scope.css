@@ -52,7 +52,7 @@ a.open-problem{text-decoration:none;font-weight:550}
 #problemMembers{display:grid;gap:15px}
 #editMap[aria-pressed=true],#miniEdit[aria-pressed=true]{background:var(--yellow);border-color:#e4c121;color:#171910}
 
-/* The dotted outlines are boundaries. Only solid dots represent verified proofs. */
+/* One outline per group. Only solid dots represent verified proofs. */
 #workspace.map,.mini-map{background:radial-gradient(ellipse at 45% 45%,#11161d 0%,#090c11 75%);color:#edece8;border-color:#1d252e}
 .mini-canvas,.mini-empty{background:none}
 .map :is(.legend,.zoom,.search,.toolbar>button,.zoom button),.mini-tools,.mini-tools .mini-control{
@@ -65,25 +65,20 @@ a.open-problem{text-decoration:none;font-weight:550}
 .map .legend{border:1px solid #30353d;font-size:.8rem}
 .map .legend span:before,.node .circle,.mini-node .mini-dot{background:#0b0f16;border:1.6px solid #e3dcc7}
 .map .legend .verified:before,.node.verified .circle,.mini-node[data-status=verified] .mini-dot{
-  background:#ffefd2;border-color:#ffefd2;box-shadow:0 0 10px #ffe4ab80
+  background:#ffefd2;border-color:#ffefd2
 }
 .map .legend .pending:before,.node.pending .circle,.mini-node[data-status=pending] .mini-dot{background:linear-gradient(90deg,#6ac5ff 50%,#121620 50%);border-color:#6ac5ff}
 .map .legend .failed:before,.node.failed .circle,.mini-node[data-status=failed] .mini-dot{background:#160e10;border-color:#f47560}
-.map .legend span:first-child:before{border-style:dotted}
 .cluster{position:absolute;width:0;height:0}
 .region,.satellite,.mini-canvas .mini-group{
   --color:hsl(var(--hue) 77% 73%);
-  --border:hsl(var(--hue) 75% 73% / .62);
-  --light:hsl(var(--hue) 73% 65% / .13);
-  --glow:hsl(var(--hue) 75% 56% / .07);
   overflow:visible;min-height:0;
-  background:radial-gradient(circle,transparent 0 29%,var(--light) 29.5%,transparent 30% 54%,var(--light) 55%,transparent 55.5% 64%,var(--light) 65% 66%,transparent 67%),radial-gradient(circle,var(--light),var(--glow));
-  color:var(--color);border:calc(1.25px * var(--inverse,1)) dashed var(--border);
-  border-radius:50%;box-shadow:inset 0 0 40px var(--glow),0 0 32px var(--glow);cursor:pointer
+  background:hsl(var(--hue) 70% 65% / .055);
+  color:var(--color);border:calc(1.25px * var(--inverse,1)) solid hsl(var(--hue) 70% 73% / .66);
+  border-radius:50%;box-shadow:none;cursor:pointer
 }
-.region:before,.mini-group:before{content:'';position:absolute;inset:5%;border-radius:50%;border:calc(3px * var(--inverse,1)) dotted var(--border);opacity:.48;pointer-events:none}
-.region:hover,.region:focus-visible,.mini-canvas .mini-group:is(:hover,:focus-visible),.satellite:hover{
-  border-color:currentColor;background-color:var(--light);outline:none;box-shadow:0 0 40px var(--light)
+.region:is(:hover,:focus-visible),.mini-canvas .mini-group:is(:hover,:focus-visible),.satellite:is(:hover,:focus-visible){
+  border-color:currentColor;background:hsl(var(--hue) 70% 65% / .12);outline:none;box-shadow:none
 }
 #canvas.editing :is(.node,.region){cursor:grab}
 #canvas.editing :is(.node,.region):active{cursor:grabbing}
@@ -98,8 +93,6 @@ a.open-problem{text-decoration:none;font-weight:550}
 .cluster .region>span:is(.west,.east){top:50%;width:clamp(180px,19vw,256px);background:#080b10cc;letter-spacing:.17em;padding:8px 10px}
 .cluster .region>span.east{left:100%;transform-origin:0 50%;transform:translateY(-50%) scale(var(--magnify)) translateX(12px)}
 .cluster .region>span.west{left:0;transform-origin:100% 50%;transform:translate(-100%,-50%) scale(var(--magnify)) translateX(-12px)}
-.region:after{content:'';position:absolute;inset:10%;border-radius:50%;border:5px double var(--border);opacity:.5;pointer-events:none}
-.region{--light:hsl(var(--hue) 77% 63% / .21);--glow:hsl(var(--hue) 76% 57% / .10)}
 body:has(#workspace.map:not([hidden])){background:#090c11;min-height:100vh}
 body:has(#workspace.map:not([hidden])) header{background:#0d1016;border-color:#262b32;color:#f5f2ea}
 body:has(#workspace.map:not([hidden])) .brand img{filter:invert(1)}
@@ -116,18 +109,18 @@ body:has(#workspace.map:not([hidden])) #agent{color:#11151a;background:#edece6}
 .titlebar:has(+.map:not([hidden])) .picker:after{content:'⌄';position:absolute;right:9px;pointer-events:none;color:#b1bfcb}
 .titlebar:has(+.map:not([hidden])) .picker select{background-image:none;padding-right:25px}
 .mini-canvas .mini-node{width:clamp(15px,calc(46px * var(--mini-scale)),35px);height:clamp(15px,calc(46px * var(--mini-scale)),35px)}
-.mini-node .mini-dot{width:clamp(5px,calc(28px * var(--mini-scale)),13px);height:clamp(5px,calc(28px * var(--mini-scale)),13px)}
-.mini-node:is(:hover,:focus-visible) .mini-dot{width:13px;height:13px}
 #workspace.map{border-color:#252b34}
 .region.info>span:before,.mini-group.info .mini-tag:before{content:'ⓘ  '}
 .region>span,.mini-tag{pointer-events:auto}
 .mini-tag{width:max-content;max-width:clamp(90px,15vw,179px)}
-.region.info,.mini-canvas .mini-group.info,.satellite.info{border-style:double;border-width:calc(4px * var(--inverse,1))}
-.satellite{position:absolute;padding:0;transform:translate(-50%,-50%);border-style:solid}
+.region.info,.mini-canvas .mini-group.info,.satellite.info{border-style:dashed}
+.satellite{position:absolute;padding:0;transform:translate(-50%,-50%)}
 button.satellite:active{transform:translate(-50%,-50%)}
 #plane .node{scale:1;transform:translate(-50%,-50%) scale(var(--inverse));width:26px;height:26px}
-.node .circle,.mini-node .mini-dot{width:13px;height:13px}
-.node:hover .circle,.mini-node:hover .mini-dot{outline:4px solid #9ed5ff66}
+.node .circle{--diameter:clamp(7px,calc(26px / var(--inverse,1)),11px)}
+.mini-node .mini-dot{--diameter:clamp(7px,calc(28px * var(--mini-scale,1)),11px)}
+.node .circle,.mini-node .mini-dot{width:var(--diameter);height:var(--diameter)}
+.node:is(:hover,:focus-visible) .circle,.mini-node:is(:hover,:focus-visible) .mini-dot{outline:1px solid #c8d6e8;outline-offset:3px}
 #plane .node .caption,.mini-node .mini-caption{color:#f4f3ef;background:#090c11ea;top:26px;font-size:.8rem}
 .caption small{color:#a0a9ba}
 .node:is(:hover,:focus-visible){z-index:1}
@@ -138,7 +131,7 @@ button.satellite:active{transform:translate(-50%,-50%)}
 .mini-outer{position:absolute;translate:-50% -50%;border-radius:50%;border:calc(1px * var(--mini-inverse)) solid #adbdd040;background:#798aa309;pointer-events:none}
 .mini-motif i{background:#9cd8ff12;border-color:#8bc5ff}
 .mini-motif i:nth-child(2){background:#91fbb11f;border-color:#88eeb8}
-.mini-motif i:last-child{background:#ffe5ba;box-shadow:0 0 24px #ffc87e94}
+.mini-motif i:last-child{background:#ffe5ba;box-shadow:none}
 .mini-empty .mini-add{color:var(--ink)}
 .mini-tools .mini-control:last-child{border-color:#303640}
 @media(max-width:980px){
