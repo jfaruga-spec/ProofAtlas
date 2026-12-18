@@ -43,14 +43,14 @@ h2{font-size:2rem;letter-spacing:-.04em}
 .picker select{padding-left:40px;background-color:transparent;border:none;box-shadow:none}
 .picker svg{position:absolute;left:14px;pointer-events:none}
 #workspace{isolation:isolate;position:relative;border:1px solid #d6d8d0;border-radius:16px;background:white;min-height:480px;overflow:hidden}
-#workspace.map{height:calc(96dvh - 211px - clamp(26px,4.6vh,56px) + 32px);background-color:#f8f9f5;background-image:radial-gradient(circle,#d2d4cb 1px,transparent 1.2px);background-size:22px 22px}
-#workspace.full{position:fixed;inset:0;height:100dvh;border:none;border-radius:0;z-index:4}
+#workspace.map{height:calc(96dvh - 211px - clamp(26px,4.6vh,56px) + 32px);display:flex;flex-direction:column}
+#workspace.map.full{position:fixed;inset:0;height:100dvh;min-height:0;border:none;border-radius:0;z-index:4}
 #canvas,#plane,#edges{position:absolute;inset:0;transform-origin:0 0;outline:none}
-#canvas{cursor:grab;touch-action:none;user-select:none;overflow:clip}
+#canvas{position:relative;flex:1;min-height:0;cursor:grab;touch-action:none;user-select:none;overflow:clip}
 #canvas:active{cursor:grabbing}
 #edges{width:1px;height:1px;overflow:visible;pointer-events:none}
 .toolbar{position:relative;z-index:2;gap:10px;padding:20px;border-bottom:1px solid var(--line)}
-.map .toolbar{position:absolute;top:0;left:0;border:0}
+.map .toolbar{border-bottom:0}
 .search{width:clamp(205px,19vw,286px);font-weight:400;padding:0 12px;color:#71746d;cursor:text}
 .search input{padding:0;outline:none!important;min-width:0;flex:1;background:transparent;color:var(--ink);border:0}
 kbd{font:13px var(--mono);padding:1px 6px;border:1px solid #e3e4de;border-radius:4px;background:#fafbf8}
