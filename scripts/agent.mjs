@@ -228,8 +228,10 @@ async function readBoard({ base, repo, user }, queue, selected, type) {
   const nodes = new Map(atlas.nodes.map(node => [node.id, node]));
   const hasProof = id => nodes.has(id) && paths.has(fileFor(nodes.get(id)));
   const ready = id => nodes.get(id)?.kind === 'definition' || hasProof(id);
-  const leases = activeLeases(base);
-  const pending = pendingTasks(base);
+  // Design selects a problem to contribute to. Each proposal gets its own
+  // issue and branch, so neither another lease nor a PR can occupy the scope.
+  const leases = queue === 'design' ? new Map() : activeLeases(base);
+  const pending = queue === 'design' ? new Set() : pendingTasks(base);
   const answering = queue === 'search' || queue === 'calculate';
   const tasks = answering ? answerTasks(base, atlas, paths, queue, selected) : new Map();
   const byProblem = pairedQueues.has(queue);
@@ -315,12 +317,19 @@ function expiry(issue) {
 function activeLeases(base) {
   const leases = new Map();
   for (const issue of pages(base + '/issues')) {
-    const id = leaseId(issue);
+    const key = leaseId(issue);
+    const id = key?.startsWith('design/') ? key + '/' + issue.number : key;
     if (id && expiry(issue) > Date.now() && (!leases.has(id) || issue.number < leases.get(id).number)) {
       leases.set(id, issue);
     }
   }
   return leases;
+}
+
+function activeDesign(issue, task, user) {
+  return issue.state === 'open' && expiry(issue) > Date.now() &&
+    issue.user?.id === user.id && leaseId(issue) === task.key &&
+    issue.body.split(/\r?\n/).includes('Target: ' + task.fingerprint);
 }
 
 function receipt(issue) {
@@ -380,8 +389,9 @@ async function claim(session, board, id, model) {
     body: ['ProofAtlas reservation', 'Model: ' + model, 'Target: ' + fingerprint,
       assignment, 'Expires two hours after creation.'].join('\n'),
   });
-  const winner = activeLeases(session.base).get(key);
-  if (winner?.number !== issue.number) {
+  // The Issues list may lag behind the creation response. A design
+  // reservation has no competing winner and can use that response directly.
+  if (queue !== 'design' && activeLeases(session.base).get(key)?.number !== issue.number) {
     api(session.base + '/issues/' + issue.number, 'PATCH', { state: 'closed' });
     throw new Error('Reservation unavailable. Run tasks and select another proof.');
   }
@@ -712,9 +722,15 @@ async function submit(session, board, issue, task, existing, branch) {
     });
   }
   if (!existing) {
-    requireThat(!pendingTasks(session.base).has(task.key), 'Another submission is pending review.');
-    requireThat(activeLeases(session.base).get(task.key)?.number === issue.number,
-      'This reservation is no longer active.');
+    if (task.queue === 'design') {
+      const current = api(session.base + '/issues/' + issue.number);
+      requireThat(activeDesign(current, task, session.user) && current.body === issue.body,
+        'This design reservation changed or is no longer active.');
+    } else {
+      requireThat(!pendingTasks(session.base).has(task.key), 'Another submission is pending review.');
+      requireThat(activeLeases(session.base).get(task.key)?.number === issue.number,
+        'This reservation is no longer active.');
+    }
     requireThat(branchTip(session) === board.sha, 'Upstream changed. Refresh the task before opening a PR.');
   }
   const description = assignment ? 'Assignment: ' + assignment.id + '\n\nScope: ' + assignment.scopeId
@@ -786,9 +802,8 @@ export async function run(argv = process.argv.slice(2)) {
   requireThat(reserved && issue.body.split(/\r?\n/).includes('Target: ' + reserved.fingerprint),
     'Task changed or completed. Review the current queue before continuing.');
   const task = submissionTask(reserved, issue, board);
-  if (pairedQueues.has(queue)) {
-    requireThat(board.leases.get(key)?.number === issue.number, 'The paired reservation is no longer active.');
-  }
+  const active = queue === 'design' ? activeDesign(issue, task, user) : board.leases.get(key)?.number === issue.number;
+  if (pairedQueues.has(queue)) requireThat(active, 'The paired reservation is no longer active.');
   if (command === 'check') {
     await checkSubmission(session, board, issue, task);
     return { queue, file: task.file, checked: queues[queue].check };
@@ -796,7 +811,7 @@ export async function run(argv = process.argv.slice(2)) {
   if (pr) {
     requireThat(pr.state === 'open', 'The existing pull request is closed.');
   } else {
-    requireThat(board.leases.get(key)?.number === issue.number, 'Your reservation is inactive. Take a new lease.');
+    requireThat(active, 'Your reservation is inactive. Take a new lease.');
     requireThat(!board.pending.has(key), 'Another submission is pending review.');
   }
   return submit(session, board, issue, task, pr, branch);

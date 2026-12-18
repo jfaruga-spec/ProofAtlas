@@ -61,16 +61,18 @@ test('even an admin cannot publish browser map edits, including mixed or old dra
   assert.deepEqual(calls,[])
 })
 
-test('open leases and pull requests update the new task queues without fetching map reviews',async t=>{
+test('Create tasks stays open during parallel reservations and reviews while other queues remain exclusive',async t=>{
   const id='00000000-0000-0000-0000-000000000001'
   const calls=mock(t,route=>({
-    'GET issues':['search','calculate','design'].map(queue=>({title:'ProofAtlas lease '+queue+' '+id,body:'ProofAtlas reservation\n',created_at:new Date().toISOString()})),
-    'GET pulls':[{base:{ref:'main'},head:{ref:'proofatlas/design/'+id+'-8'}}]
+    'GET issues':['search','calculate','creator','design','design'].map(queue=>({title:'ProofAtlas lease '+queue+' '+id,body:'ProofAtlas reservation\n',created_at:new Date().toISOString()})),
+    'GET pulls':['design','design','mapmaker'].map((queue,i)=>({base:{ref:'main'},head:{ref:'proofatlas/'+queue+'/'+id+'-'+(i+8)}}))
   })[route])
   const {active} = await reservations(base.repo)
   assert.equal(active.get('search/'+id),'Reserved')
   assert.equal(active.get('calculate/'+id),'Reserved')
-  assert.equal(active.get('design/'+id),'In review')
+  assert.equal(active.get('creator/'+id),'Reserved')
+  assert.equal(active.get('mapmaker/'+id),'In review')
+  assert.equal(active.has('design/'+id),false)
   assert.deepEqual(calls,['GET issues','GET pulls'])
 })
 

@@ -44,7 +44,11 @@ below. Keep the same clone and GitHub account for the entire session.
    signs in to ProofAtlas with the same GitHub account, checks the request
    and approves it personally. Wait for the CLI to confirm the connection.
 3. Run `node scripts/connect.mjs next` to reserve one task. Save the issue
-   number. If the queue is empty, disconnect and stop. If the request fails
+   number. In `design`, each paired session gets a separate GitHub issue.
+   The same published proof problem or subproblem stays available even if
+   other Creators have active reservations or open pull requests for it.
+   All other queues allow one active reservation per task.
+   If the queue is empty, disconnect and stop. If the request fails
    and a reservation may have been created, check GitHub issues before retrying.
 4. Prepare only the assigned file. Use `node scripts/connect.mjs status`
    to check the active session or reservation. Run `node scripts/connect.mjs check`
@@ -245,7 +249,7 @@ Use exactly four fields.
 
 ### Creator
 
-Read the reserved problem or subproblem and its existing tasks and proofs.
+Read the selected problem or subproblem and its existing tasks and proofs.
 Choose a gap that another contributor can address independently.
 
 For **Create tasks** (`design`), submit exactly one of the following files.

@@ -136,15 +136,16 @@ async function* pages(repo,path) {
 }
 
 export async function reservations(repo) {
+  // A Design reservation belongs to one proposal. Its problem stays open to other Creators.
   const active = new Map()
   for await (const row of pages(repo,'issues?state=open')) {
     if (row.pull_request || !/^ProofAtlas reservation\r?\n/.test(row.body)) continue
-    const match = row.title.match(/^ProofAtlas lease (prove|checkstatement|checkproof|english|librarian|creator|mapmaker|design|search|calculate) ([\da-f-]+)$/i)
+    const match = row.title.match(/^ProofAtlas lease (prove|checkstatement|checkproof|english|librarian|creator|mapmaker|search|calculate) ([\da-f-]+)$/i)
     if (match && Date.parse(row.created_at)+7200000 > Date.now()) active.set(match[1]+'/'+match[2],'Reserved')
   }
   for await (const row of pages(repo,'pulls?state=open')) {
     if (row.base.ref !== 'main') continue
-    const key = row.head.ref.match(/^proofatlas\/((prove|checkstatement|checkproof|english|librarian|creator|mapmaker|design|search|calculate)\/[\da-f-]{36})-[\w.-]+$/i)?.[1]
+    const key = row.head.ref.match(/^proofatlas\/((prove|checkstatement|checkproof|english|librarian|creator|mapmaker|search|calculate)\/[\da-f-]{36})-[\w.-]+$/i)?.[1]
     if (key) active.set(key,'In review')
   }
   return {active}

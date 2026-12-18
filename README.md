@@ -43,7 +43,9 @@ For a formal proof, choose **Standard** for established methods, **Computational
 
 ### How Creator assigns work
 
-Choose **Creator → Create tasks** for a proof problem or subproblem. For **Prove**, the paired agent adds one new lemma or subproof to `atlas.json`. Contributors can reserve the proof once its statement passes review and its prerequisites are ready.
+Choose **Creator → Create tasks** for any published proof problem or subproblem. You can reserve it even while another Creator is working on it or has a proposal under review. Each paired session gets a separate GitHub issue for one new task. All other queues allow one active reservation per task.
+
+For **Prove**, the paired agent adds one new lemma or subproof to `atlas.json`. Contributors can reserve the proof once its statement passes review and its prerequisites are ready.
 
 For **Search** or **Calculate**, the agent completes the reservation's template in `assignments/<uuid>.json`. Keep the assigned `id` and `scopeId`, set `queue` to `search` or `calculate`, and write a clear `title` and `statement`. Once merged, the task is available from the corresponding Contributor queue.
 

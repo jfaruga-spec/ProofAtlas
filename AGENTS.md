@@ -33,8 +33,11 @@ and still requires Lean 4 or Endash verification.
   review their own work. Submit each decision in its own pull request.
 - Librarian uses `librarian` to verify English drafts and choose Library categories.
 - Creator uses `creator` to propose a proof path for a problem or subproblem.
-  Use `design` to create one Contributor task. For Prove, append one lemma or
-  subproof to `atlas.json`. Set `taskType` on all new nodes to `computational`,
+  Use `design` to create one Contributor task. Each paired session gets a
+  separate GitHub issue. Active reservations and open pull requests never
+  block `design` for the same published proof problem or subproblem. All other
+  queues allow one active reservation per task. For Prove, append one lemma or subproof
+  to `atlas.json`. Set `taskType` on all new nodes to `computational`,
   `standard` or `research`. For Search or Calculate, fill in the reservation's
   `assignments/<uuid>.json` template. Preserve `id` and `scopeId`, choose
   `search` or `calculate` for `queue`, and write a precise `title` and `statement`.

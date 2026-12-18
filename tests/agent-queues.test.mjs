@@ -16,7 +16,7 @@ const repo = { name: 'test', full_name: 'agent/test', has_issues: true,
 
 // Exercise the real CLI dispatch and reservation paths without a GitHub login,
 // a filesystem checkout, real signatures or network requests.
-async function fixture(t) {
+async function fixture(t, { staleLists = false } = {}) {
   const local = new Map(), files = new Map(), issues = [], prs = [], uploads = [];
   const save = (path, value) => local.set(path, Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)));
   const publish = (path, data) => {
@@ -43,15 +43,20 @@ async function fixture(t) {
     }
     if (url.startsWith('git/matching-refs/heads/')) return [];
     if (url === 'git/refs') return {};
-    if (url.startsWith('issues?')) return [issues];
+    if (url.startsWith('issues?')) return [staleLists ? [] : issues.filter(i => i.state === 'open')];
     if (url === 'issues' && method === 'POST') {
       const issue = { ...data, user, created_at: new Date().toISOString(), number: issues.length + 1, state: 'open' };
       issues.push(issue);
       return issue;
     }
-    if (url.startsWith('issues/')) return issues[Number(url.split('/')[1])-1];
+    if (url.startsWith('issues/')) {
+      const issue = issues[Number(url.split('/')[1])-1];
+      return method === 'PATCH' ? Object.assign(issue, data) : issue;
+    }
     if (url.startsWith('pulls?state=all&head=')) return prs.filter(pr => path.endsWith(encodeURIComponent(pr.head)));
-    if (url.startsWith('pulls?')) return [[]];
+    if (url.startsWith('pulls?')) return [prs.filter(p => p.state === 'open').map(p => ({
+      head: { ref: p.head.split(':')[1] },
+    }))];
     if (url.startsWith('contents/') && method === 'PUT') {
       uploads.push({ path: url.slice(9), content: Buffer.from(data.content, 'base64') });
       return {};
@@ -99,8 +104,44 @@ async function fixture(t) {
   };
   const check = lease => run(['check', String(lease.issue)]);
   const submit = lease => run(['submit', String(lease.issue)]);
-  return { run, next, check, submit, local, publish, save, prs, uploads };
+  return { run, next, check, submit, local, publish, save, prs, uploads, issues };
 }
+
+test('Design accepts multiple reservations and open PRs for the same scope', async t => {
+  const { run, next, check, submit, save, prs, uploads, issues } = await fixture(t);
+  const propose = async title => {
+    const lease = await next('design', root.id);
+    save(lease.file, { ...lease.template, title, statement: 'Find the relevant sources.' });
+    return lease;
+  };
+  const first = await propose('First question');
+  const second = await propose('Second question');
+  assert.notEqual(first.file, second.file);
+  assert.deepEqual((await run(['status'])).map(r => r.issue), [first.issue, second.issue]);
+  await check(second);
+  await submit(first);
+  const third = await propose('Third question');
+  await submit(second);
+  assert.equal(new Set(prs.map(pr => pr.head)).size, 2);
+  assert.deepEqual(uploads.map(upload => upload.path), [first.file, second.file]);
+  assert.ok(prs[1].body.includes('Closes #' + second.issue));
+  await run(['release', String(first.issue)]);
+  await assert.rejects(check(first), /no longer active/);
+  await check(third);
+  issues[third.issue - 1].created_at = '2000-01-01T00:00:00Z';
+  await assert.rejects(submit(third), /no longer active/);
+  assert.equal(uploads.length, 2);
+});
+
+test('Design can immediately check and submit before a new issue appears in the list', async t => {
+  const { next, check, submit, save, issues } = await fixture(t, { staleLists: true });
+  const lease = await next('design', child.id);
+  save(lease.file, { ...lease.template, title: 'Special case', statement: 'Find a reference.' });
+  await check(lease);
+  await submit(lease);
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].state, 'open');
+});
 
 test('Design creates independent Search and Calculate assignments with scoped leases', async t => {
   const { run, next, check, submit, publish, save, prs, uploads } = await fixture(t);
