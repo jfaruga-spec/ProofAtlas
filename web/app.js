@@ -4,8 +4,8 @@ import { taskQueues, mapEdits } from './tasks.js'
 import { icon, orbit } from './art.js'
 import { translateLean, translateEndash } from './english.js'
 import { arrange } from './layout.js'
-import { draw, fit, locationFor, problemHue } from './graph.js'
-import { snapshots, publish, changes, sourcePath, reservations, reviewTask, connectAccount, needsProposal, immediateProof } from './github.js'
+import { draw, fit, problemHue } from './graph.js'
+import { snapshots, publish, changes, sourcePath, reservations, connectAccount, needsProposal, immediateProof } from './github.js'
 
 const $ = selector => document.querySelector(selector)
 const $$ = selector => [...document.querySelectorAll(selector)]
@@ -54,33 +54,31 @@ let toastTimer
 let view
 let queue = 'prove'
 let active = new Map()
-let reviews = []
 let refreshed = 0
 let refreshing
-let tasksError = false
 let scopeId
-let editing = false
 let unmount
 const scoped = () => view === 'problem' || view === 'subproblem'
 const localEdits = () => mapEdits(original.atlas,state.atlas)
-const localTask = () => ({kind:'revision',title:'Map edits on this device',id:'local',
-  statement:localEdits().join(' · ') || 'Unsubmitted changes',dependencies:[],problemIds:[]})
 function queues() {
   const drafts = books().filter(n => !state.reviews[n.id])
-  const tasks = taskQueues(state.atlas,statusOf,ready,needsEnglish,drafts,
-    $('#draftBar').hidden ? reviews : [localTask(),...reviews])
+  const tasks = taskQueues(state.atlas,statusOf,ready,needsEnglish,drafts,state.assignments)
   for (const lane of checkerLanes) tasks[lane] = state.atlas.nodes.filter(n=>checkLane(n)===lane && !cannotCheck(n))
   return tasks
 }
 const roleNames = {contributor:'Contributor',checker:'Checker',librarian:'Librarian',creator:'Creator',mapmaker:'Map Maker'}
-const roleFor = lane => checkerLanes.includes(lane)?'checker':['prove','english'].includes(lane) ? 'contributor' : lane==='mapreview'?'librarian':lane
-const roleLanes = {contributor:['prove','english'],checker:checkerLanes,librarian:['librarian','mapreview']}
+const roleLanes = {contributor:['prove','search','calculate','english'],checker:checkerLanes,creator:['creator','design']}
+const roleFor = lane => Object.keys(roleLanes).find(role=>roleLanes[role].includes(lane)) || lane
+const mapLane = lane => ['creator','design','mapmaker'].includes(lane)
+const briefLane = lane => ['search','calculate'].includes(lane)
 const roles = {
   checkstatement:{title:'Checker',tab:'Check statements',action:'Check the hypotheses, quantifiers and conclusion. Approve a precise statement or request a revision with a corrected formulation.'},
   checkproof:{title:'Checker',tab:'Check proofs',action:'Compare the formally verified proof with the approved statement and check every assumption. Approve it for Map Maker or request specific corrections.'},
-  mapreview: {title:'Librarian',tab:'Map reviews',action:'Inspect every changed file and the proposed layout at the reserved revision. Report a recommendation to an independent maintainer with write access.'},
-  mapmaker: {title:'Map Maker',tab:'Organize map',action:'Arrange accepted proofs, connect related problems through shared verified lemmas and check the dependency graph. Submit only the updated atlas.json for review.'},
-  prove: {title:'Prover',tab:'Prove',action:'Prove the assigned statement using its selected verifier.'},
+  mapmaker: {title:'Map Maker',tab:'Organize map',action:'Organize proof circles, subproblems and information. Connect accepted proofs and preserve existing work. Submit only atlas.json.'},
+  design: {title:'Creator',tab:'Create tasks',action:'Create one task for a Contributor. For Prove, add one lemma or subproof to atlas.json. For Search or Calculate, fill the assignment template returned by next. Submit only one file.'},
+  prove: {title:'Prover',tab:'Prove',action:'Prove the assigned statement in Lean 4 or Endash.'},
+  search: {title:'Researcher',tab:'Search',action:'Find useful references, prior results or data for this problem. Submit a Markdown answer explaining their relevance with links to the sources.'},
+  calculate: {title:'Calculator',tab:'Calculate',action:'Run the requested long calculation. Save checkpoints outside the repository. If the two-hour reservation expires, reserve the same task again if available before continuing. Submit a reproducible Markdown report with ## Method and ## Result.'},
   english: {title:'Writer',tab:'Write in English',action:'Write a faithful English proof from the verified source.'},
   librarian: {title:'Librarian',tab:'Review English',action:'Compare the draft to the verified formal source, correct it and assign a library category. Submit a review file.'},
   creator: {title:'Creator',tab:'Explore paths',action:'Study one existing problem, propose a new proof path, choose computational, standard or research as taskType for each new node and add connected, unproved lemmas to atlas.json in a pull request. Preserve existing nodes.'}
@@ -94,6 +92,7 @@ function normalize(data) {
   }
   data.checks ??= {}
   data.reviews ??= {}
+  data.assignments ??= []
   data.draftHashes ??= {}
   data.trackedTexts ??= []
   arrange(data.atlas)
@@ -220,11 +219,11 @@ function showPairing() {
   }
   const {login,userId,model,queue:lane,type,id} = request
   const mismatch = account && (account.id!==userId || account.login!==login)
-  const target = id && (node(id)?.title || child(id)?.name || problem(id)?.name || (lane==='mapreview'?'Pull request #'+id:id))
+  const target = id && (node(id)?.title || child(id)?.name || problem(id)?.name || state.assignments.find(item=>item.id===id)?.title || id)
   show('Connect computer',`
     <p>Authorize <strong>${esc(model)}</strong> on this computer to work as <strong>@${esc(login)}</strong> on ${esc(latest.repo)}.</p>
     <div class="notice"><strong>${esc(roleNames[roleFor(lane)])} · ${esc(roles[lane].tab)}</strong>${type?' · '+esc(cap(type)):''}<br>${target?esc(target):'Next available task'}</div>
-    <p>One task · Up to two hours. ${lane==='mapreview'?'Your agent can prepare a recommendation for review.':'Your agent can reserve a task and submit its work using your local GitHub CLI account.'}</p>
+    <p>One task · Up to two hours. Your agent can reserve a task and submit its work using your local GitHub CLI account.</p>
     <p class="note">Only continue if you started this connection on this computer. The link opens a local confirmation page. Ending the session leaves your GitHub CLI signed in.</p>
     <p class="error" id="error" ${mismatch?'':'hidden'}>${mismatch?'Signed in as @'+esc(account.login)+'. Use the same GitHub account as your computer.':''}</p>`,
     button('cancelPair','Cancel','plain left')+button('authorizePair',icon('github')+(mismatch?'Switch account':account?'Approve computer':'Sign in with GitHub'),'dark'))
@@ -337,7 +336,7 @@ const memberships = n => (n.problemIds || []).map(id => problem(id)?.name).filte
 const child = id => state.atlas.subproblems.find(p=>p.id === id)
 const childrenOf = p => state.atlas.subproblems.filter(sub=>sub.problemId === p.id)
 const childNodes = sub => state.atlas.nodes.filter(n=>n.subproblemIds.includes(sub.id))
-const isPublished = n => n.kind === 'revision' ? n.id !== 'local'
+const isPublished = n => briefLane(n.kind) ? original.assignments.some(a=>a.id===n.id && !a.answer)
   : ['problem','subproblem'].includes(n.kind)
   ? original.atlas[n.kind+'s'].some(p => p.id === n.id && p.name === n.title) && !pendingCommit
   : original.atlas.nodes.some(old => old.id === n.id && old.title===n.title && old.statement === n.statement && old.engine === n.engine && old.kind === n.kind && proofType(old) === proofType(n) && old.dependencies.join() === n.dependencies.join()) && original.sources[n.id] === state.sources[n.id] && original.english[n.id] === state.english[n.id] && !pendingCommit
@@ -373,27 +372,7 @@ function drawMap(list, regions) {
   }
   draw(list.map(n => ({...n,...projected.get(n.id),status:statusOf(n.id)})), n =>
     `<span class="circle" aria-hidden="true"></span><span class="caption">${esc(n.title)}<small>${esc(category(n.categoryId))}</small></span>`,
-    n => detail(node(n.id)), n => {
-      if (n.parent) {
-        const p = problem(n.parent.id)
-        p.positions ??= {}
-        p.positions[n.id] = {x:n.bounds.x+(n.x-p.x)/n.factor,y:n.bounds.y+(n.y-p.y)/n.factor}
-      } else Object.assign(node(n.id),{x:n.x,y:n.y})
-      arrange(state.atlas)
-      save()
-      render()
-    }, regions, id => location.hash = circleLink(problem(id)||child(id)), moved => {
-      const current = problem(moved.id)
-      for (const n of state.atlas.nodes) {
-        if (!n.problemIds.includes(moved.id)) continue
-        n.x += (moved.x-current.x)/n.problemIds.length
-        n.y += (moved.y-current.y)/n.problemIds.length
-      }
-      Object.assign(current,{x:moved.x,y:moved.y})
-      arrange(state.atlas)
-      save()
-      render()
-    }, editing, state.atlas.problems)
+    n => detail(node(n.id)), null, regions, id => location.hash = circleLink(problem(id)||child(id)), null, false, state.atlas.problems)
 }
 
 function problemNodes(p) {
@@ -401,28 +380,20 @@ function problemNodes(p) {
 }
 
 const isInfo = group => group?.type === 'information'
-const typeField = existing => `<label>Circle type<select id="circleType" ${existing?'disabled':''}>
-  ${option('proof','Proof · lemmas and theorems',existing?.type)}
-  ${option('information','Information · data and articles',existing?.type)}
-  </select></label>`
 const circleLink = group => '#'+(group.problemId?'subproblem':'problem')+'/'+group.id
 const currentScope = () => view==='problem'?problem(scopeId):child(scopeId)
-function setEditLabel(control) {
-  control.innerHTML = icon('edit') + (editing?'Done editing':'Edit map')
-  control.setAttribute('aria-pressed',String(editing))
-  control.title = editing?'Finish arranging this draft':'Unlock circles and proof nodes'
-  control.onclick = () => {
-    if (!account) return signIn()
-    editing = !editing
-    render()
-  }
+function scopedAgent(group,lane) {
+  const task = queues()[lane].find(item=>item.id===group.id)
+  if (!task || !isPublished(task)) return toast('This scope is unavailable. Refresh the map and try again.')
+  if (active.has(lane+'/'+task.id)) return toast('This task is already reserved or in review.')
+  agent(task,lane)
 }
 
 function scopeTasks() {
   const panel = $('#scopeTasks')
   const rows = []
   const tasks = queues()
-  for (const lane of ['prove','english',...checkerLanes,'librarian','creator','mapmaker']) {
+  for (const lane of ['prove','search','calculate','english',...checkerLanes,'librarian','creator','design','mapmaker']) {
     for (const task of tasks[lane]) {
       if (!(view==='problem'?task.problemIds:task.subproblemIds).includes(scopeId)) continue
       if (active.has(lane+'/'+task.id)) continue
@@ -432,11 +403,11 @@ function scopeTasks() {
   panel.innerHTML = `<div class="scope-head"><h2>Available tasks</h2><small>${rows.filter(r=>r.available).length}</small></div>
     ${rows.map(({task,lane,available},i)=>`<button class="scope-row" data-task="${i}">
       <span><small>${roles[lane].tab} · ${roleNames[roleFor(lane)]}</small>${esc(task.title)} ${typeBadge(proofType(task))}</span>
-      <span class="take">${available?'Take task':'Local draft'}</span></button>`).join('') || '<p class="scope-note">No available tasks in this section.</p>'}
+      <span class="take">${available?(mapLane(lane)?'Invite agent':'Take task'):'Local draft'}</span></button>`).join('') || '<p class="scope-note">No available tasks in this section.</p>'}
     ${rows.some(r=>!r.available)?'<p class="scope-note">Draft tasks become available after the map is approved and published.</p>':''}`
   for (const el of panel.querySelectorAll('[data-task]')) {
     const {task,lane} = rows[el.dataset.task]
-    el.onclick = () => ['problem','subproblem'].includes(task.kind)?problemTask(task,lane):detail(node(task.id),lane)
+    el.onclick = () => openTask(task,lane)
   }
 }
 
@@ -460,8 +431,8 @@ function renderScope() {
   container.innerHTML = `<div class="crumb"><a href="#problems">Problems</a>
     ${sub?' / <a href="'+circleLink(parent)+'">'+esc(parent.name)+'</a>':''} / ${label}</div>
     <div class="scope-title"><h1>${esc(group.name)}</h1><div>
-      ${button('editProblem',icon('edit')+'Edit '+(info?'circle':label.toLowerCase()))}
-      ${info?button('addEntry',icon('plus')+'Add entry','yellow'):button('newMember',icon('plus')+'Add node','yellow')}
+      ${button('scopeMapMaker',icon('map')+'Map Maker')}
+      ${info?'':button('scopeDesign',icon('agent')+'Create tasks','yellow')}
     </div></div>
     ${sub || info ? '<div class="scope-description"><h3>Description</h3><div class="reading">'+esc(description || 'No description yet.')+'</div></div>' :
       (description?'<div class="scope-description reading">'+esc(description)+'</div>':'')}
@@ -471,25 +442,30 @@ function renderScope() {
           '<p class="scope-note">Verified lemmas and theorems will appear here with their sources and English proofs.</p>'}</section>` :
         `<section class="pane map-pane">
           <div class="scope-head"><h2>Proof map</h2><span>${count(members.length,'node')} · ${verified.length} verified</span>
-          ${button('miniEdit','Edit map')}</div>
+          </div>
           <div id="mini"></div>
         </section>`}
       <div class="scope-sidebar">
         ${sub?'':`<section class="pane">
-          <div class="scope-head"><h2>Subproblems</h2>${button('addSubproblem',icon('plus')+'Add subcircle')}</div>
+          <div class="scope-head"><h2>Subproblems</h2><small>${children.length}</small></div>
           ${children.map(item=>`<a class="scope-row" href="${circleLink(item)}"><span>
             <small>${isInfo(item)?'Information · '+count(item.entries?.length||0,'entry','entries'):'Proof · '+count(childNodes(item).length,'node')}</small>
             ${esc(item.name)}</span><b>→</b></a>`).join('') ||
-          '<p class="scope-note">Add a proof or information circle inside this problem.</p>'}
+          '<p class="scope-note">A paired Map Maker can add proof and information circles.</p>'}
         </section>`}
         <section class="pane" id="scopeTasks"></section>
       </div>
     </div>
+    ${answerList(group)}
     ${members.length ? `<details class="scope-nodes"><summary>All proof nodes · ${members.length}</summary>
       ${members.map(n=>`<button class="scope-row" data-member="${n.id}"><span>${esc(n.title)}${n.id===parent.goalId?' · Main goal':''}</span>${mark(n)}</button>`).join('')}</details>` : ''}
     `}
     ${sub?'':'<button id="showGroup" class="plain">View on global map ↗</button>'}`
-  $('#editProblem').onclick = () => sub ? subproblemEditor(parent,group) : problemEditor(group)
+  $('#scopeMapMaker').onclick = () => scopedAgent(group,'mapmaker')
+  if (!info) $('#scopeDesign').onclick = () => scopedAgent(group,'design')
+  for (const button of container.querySelectorAll('[data-answer]')) {
+    button.onclick = () => assignmentDetail(state.assignments.find(a=>a.id===button.dataset.answer))
+  }
   if (!sub) $('#showGroup').onclick = () => {
     window.addEventListener('hashchange', () => {
       $('#problemFilter').value = parent.id
@@ -499,30 +475,14 @@ function renderScope() {
     location.hash = 'map'
   }
   if (info) return renderEntries(group)
-  $('#newMember').onclick = () => edit(null,null,parent.id,sub?group.id:null)
   for (const el of container.querySelectorAll('[data-member]')) el.onclick = () => detail(node(el.dataset.member))
   scopeTasks()
   if (sub) return
-  setEditLabel($('#miniEdit'))
-  const addSubproblem = () => subproblemEditor(parent)
-  $('#addSubproblem').onclick = addSubproblem
   unmount = mountMini($('#mini'),{
     problem:parent,subproblems:children,nodes:members.map(n=>({...n,status:statusOf(n.id)})),
-    editing,positions:parent.positions,addSubproblem,
+    positions:parent.positions,addSubproblem:()=>scopedAgent(parent,'mapmaker'),
     openSubproblem:id=>location.hash='subproblem/'+id,
-    openNode:id=>detail(node(id)),
-    moveSubproblem(id,x,y,placements) {
-      if (!editing) return
-      Object.assign(child(id),{x,y})
-      if (placements) Object.assign(parent.positions ??= {},placements)
-      save()
-    },
-    moveNode(id,x,y) {
-      if (!editing) return
-      parent.positions ??= {}
-      parent.positions[id] = {x,y}
-      save()
-    }
+    openNode:id=>detail(node(id))
   })
 }
 
@@ -533,90 +493,11 @@ function renderEntries(group) {
   pane.innerHTML = `<div class="scope-head"><h2>Information</h2><small>${entries.length}</small></div>
     ${entries.map((entry,i)=>`<article>
       <div><small>${esc(cap(entry.kind))}</small><h3>${esc(entry.title)}</h3></div>
-      <button data-entry="${i}">Edit entry</button>
       <div class="reading">${esc(entry.text)}</div>
       ${/^https?:\/\//i.test(entry.url)?'<a rel="noopener noreferrer" target="_blank" href="'+esc(entry.url)+'">Open source ↗</a>':''}
-    </article>`).join('') || '<p class="scope-note">Add an article, note or dataset to this circle.</p>'}`
+    </article>`).join('') || '<p class="scope-note">A Map Maker can add articles, notes or datasets to this circle.</p>'}`
   $('#scope').append(pane)
-  $('#addEntry').onclick = () => entryEditor(group)
-  for (const el of pane.querySelectorAll('button')) el.onclick = () => entryEditor(group,entries[el.dataset.entry])
 }
-
-function entryEditor(group,entry) {
-  if (!account) return signIn()
-  show(entry?'Edit entry':'Add entry',`
-    <label>Type<select id="entryKind">${['note','data','article'].map(k=>option(k,cap(k),entry?.kind)).join('')}</select></label>
-    <label>Title<input id="entryTitle" autofocus value="${esc(entry?.title)}"></label>
-    <label>Content<textarea id="entryText" rows="8">${esc(entry?.text)}</textarea></label>
-    <label>Source URL (optional)<input type="url" id="entryURL" value="${esc(entry?.url)}" placeholder="https://"></label>
-    <p id="error" class="error" hidden></p>`,
-    (entry?button('deleteEntry','Delete','danger plain left'):'')+button('saveEntry','Save entry','yellow'))
-  function finish() { save(); modal.close(); render() }
-  $('#saveEntry').onclick = () => {
-    const title = $('#entryTitle').value.trim(), text = $('#entryText').value.trim()
-    const url = $('#entryURL').value.trim()
-    if (!title || !(text || url)) return fail('Enter a title and content or a source URL.')
-    if (url && (!/^https?:\/\//i.test(url) || !$('#entryURL').checkValidity())) return fail('Enter a full HTTP or HTTPS URL.')
-    const record = entry || {}
-    Object.assign(record,{kind:$('#entryKind').value,title,text,url})
-    if (!entry) (group.entries ??= []).push(record)
-    finish()
-  }
-  if (entry) $('#deleteEntry').onclick = () => {
-    if (!confirm('Remove this entry?')) return
-    group.entries = group.entries.filter(item=>item!==entry)
-    finish()
-  }
-}
-function subproblemEditor(parent,existing) {
-  if (!account) return signIn()
-  const members = problemNodes(parent)
-  show(existing?'Edit subcircle':'Add subcircle',`
-    <p class="note">Inside ${esc(parent.name)}</p>
-    ${typeField(existing)}
-    <label>Name<input id="subName" autofocus value="${esc(existing?.name)}"></label>
-    <label>Description<textarea id="subStatement" rows="4">${esc(existing?.statement)}</textarea></label>
-    ${members.length?`<div id="subMembers"><h3>Proof nodes</h3><div class="members">${members.map(n=>`<label class="check">
-      <input type="checkbox" value="${n.id}" ${n.subproblemIds.includes(existing?.id)?'checked':''}>${esc(n.title)}</label>`).join('')}</div></div>`:''}
-    <p id="error" class="error" hidden></p>`,
-    (existing?button('deleteSub','Remove circle','danger plain left'):'')+button('saveSub','Save circle','yellow'))
-  const type = $('#circleType')
-  type.onchange = () => { if ($('#subMembers')) $('#subMembers').hidden = type.value==='information' }
-  type.onchange()
-  $('#saveSub').onclick = () => {
-    const name = $('#subName').value.trim()
-    const children = childrenOf(parent)
-    if (!name || children.some(item=>item!==existing && item.name.toLowerCase()===name.toLowerCase())) return fail('Enter a unique name within this problem.')
-    const index = children.length
-    const record = existing || {id:crypto.randomUUID(),problemId:parent.id,type:type.value,
-      x:index%3*450,y:Math.floor(index/3)*460,radius:210}
-    if (!existing) {
-      while (children.some(other=>Math.hypot(other.x-record.x,other.y-record.y)<160)) record.x += 450
-      state.atlas.subproblems.push(record)
-    }
-    record.name = name
-    record.statement = $('#subStatement').value.trim()
-    const selected = new Set($$('#subMembers input:checked').map(el=>el.value))
-    for (const n of members) {
-      const was = n.subproblemIds.includes(record.id)
-      if (was===selected.has(n.id)) continue
-      if (was) n.subproblemIds = n.subproblemIds.filter(id=>id!==record.id)
-      else n.subproblemIds.push(record.id)
-      if (parent.positions) delete parent.positions[n.id]
-    }
-    save()
-    modal.close()
-    render()
-  }
-  if (existing) $('#deleteSub').onclick = () => {
-    if (!confirm('Remove this circle and its information entries? Proof nodes will stay in the parent problem.')) return
-    state.atlas.subproblems = state.atlas.subproblems.filter(item=>item!==existing)
-    cleanup()
-    modal.close()
-    location.hash = circleLink(parent)
-  }
-}
-
 
 function renderProblems() {
   const search = $('#query').value.toLowerCase().trim()
@@ -640,21 +521,18 @@ function renderProblems() {
   empty.hidden = visible.length > 0
   if (visible.length) return
   const heading = search ? 'No matches' : 'No open problems yet'
-  const description = search ? 'Try another problem name or statement.' : 'Add a main question and connect its lemmas on the proof map.'
-  const action = search ? button('reset','Clear search') : button('firstProblem',icon('plus')+'Add first problem')
+  const description = search ? 'Try another problem name or statement.' : 'Open problems published by a Map Maker will appear here.'
+  const action = search ? button('reset','Clear search') : ''
   empty.innerHTML = '<div class="empty-icon">'+icon('problems')+'</div><h2>'+heading+'</h2><p>'+description+'</p>'+action
   if (search) $('#reset').onclick = clearFilters
-  else $('#firstProblem').onclick = () => problemEditor()
 }
 
 function render() {
   unmount?.()
   unmount = null
   if (scoped()) return renderScope()
-  $('#editMap').hidden = view !== 'map'
   $('#taskTypeLabel').hidden = view !== 'tasks' || !typedLane(queue)
   if (view === 'problems') return renderProblems()
-  setEditLabel($('#editMap'))
   const {nodes,problems} = state.atlas
   const filter = $('#category').value
   const problemFilter = $('#problemFilter').value
@@ -663,15 +541,17 @@ function render() {
   const search = $('#query').value.toLowerCase().trim()
   const tasks = queues()
   const {prove:open,english,librarian:drafts} = tasks
-  const creating = view === 'tasks' && ['creator','mapmaker','mapreview'].includes(queue)
+  const creating = view==='tasks' && mapLane(queue)
+  const assignment = view==='tasks' && briefLane(queue)
   const candidates = view === 'library' ? books() : view === 'tasks' ? tasks[queue] : nodes
-  const heading = n => creating ? (queue==='mapreview'?'Map reviews':n.kind==='problem'?'Problems':'Subproblems') : view === 'library' && state.reviews[n.id]
+  const heading = n => creating ? (n.kind==='problem'?'Problems':'Subproblems') :
+    assignment ? (child(n.scopeId)?.name || problem(n.scopeId)?.name || 'Assignments') : view === 'library' && state.reviews[n.id]
     ? state.reviews[n.id].category : category(n.categoryId)
   const headings = [...new Set(candidates.map(heading))].sort((a,b) => a.localeCompare(b))
   $('#category').innerHTML = option('','All categories') + headings.map(name => option(name,name,filter)).join('')
   $('#problemFilter').innerHTML = option('','All problems')+problems.map(p=>option(p.id,p.name,problemFilter)).join('')
-  $('#category').parentElement.hidden = $('#status').parentElement.hidden = creating
-  $('#problemFilter').parentElement.hidden = creating && queue==='mapreview'
+  $('#category').parentElement.hidden = $('#status').parentElement.hidden = creating || assignment
+  $('#problemFilter').parentElement.hidden = false
   const list = candidates.filter(n =>
     (!filter || heading(n) === filter) && (!status || statusOf(n.id) === status)
     && (!problemFilter || n.problemIds.includes(problemFilter))
@@ -685,7 +565,7 @@ function render() {
     map:[count(nodes.length,'node'),count(problems.length,'problem'),checked+' verified'],
     repository:[count(nodes.length,'entry','entries'),count(levels().length,'category','categories')],
     library:[count(books().length,'English proof'),drafts.length+' awaiting review'],
-    tasks:[open.length+' to prove',english.length+' to write in English', (drafts.length+tasks.mapreview.length+tasks.checkstatement.length+tasks.checkproof.length)+' to review']
+    tasks:[open.length+' to prove',tasks.search.length+' to research',tasks.calculate.length+' to calculate',english.length+' to write in English', (drafts.length+tasks.checkstatement.length+tasks.checkproof.length)+' to review']
   }
   $('#stats').innerHTML = stats[view].map(s => '<span>'+s+'</span>').join('')
   const filterCount = [filter,status,problemFilter,taskType].filter(Boolean).length
@@ -708,21 +588,33 @@ function render() {
       if (roleLanes[selectedRole]) {
         const lanes = roleLanes[selectedRole]
         listing.insertAdjacentHTML('beforeend','<div class="tabs sub">'+
-          lanes.map(id=>button(id,roles[id].tab+' · '+tasks[id].length,id===queue?'active':'')).join('')+'</div>')
+          lanes.map(id=>button(id==='creator'?'paths':id,roles[id].tab+' · '+tasks[id].length,id===queue?'active':'')).join('')+'</div>')
       }
       for (const el of listing.querySelectorAll('button')) {
-        el.onclick = () => { queue = roleLanes[el.id]?.[0] || el.id; clearFilters() }
+        el.onclick = () => { queue = el.id==='paths'?'creator':roleLanes[el.id]?.[0] || el.id; clearFilters() }
       }
       if (selectedRole==='checker') {
         const excluded = nodes.filter(n=>checkLane(n)===queue && cannotCheck(n)).length
         const intro = queue==='checkstatement'?'1 · Check each proposed statement before it opens for proof.':'2 · Review the verified source before releasing it to Map Maker.'
         listing.insertAdjacentHTML('beforeend','<p class="check-help">'+intro+' Proposers and solvers cannot approve their own work.'+(excluded?' Hidden for this account · '+excluded:'')+'</p>')
       }
+      if (assignment || creating || queue==='librarian') {
+        const description = {
+          search:'Find useful sources and explain how they help with the problem.',
+          calculate:'Run a time-consuming calculation and document the method and result.',
+          creator:'Propose new proof paths and supporting lemmas.',
+          design:'Give a Contributor a specific statement to prove, question to research or calculation to run.',
+          mapmaker:'Organize the map, add circles and connect verified results.',
+          librarian:'Check English translations against verified proofs and assign library categories.'
+        }
+        listing.insertAdjacentHTML('beforeend','<p class="check-help">'+description[queue]+(creating?' This queue requires a paired AI agent.':'')+'</p>')
+      }
       const actions = document.createElement('div')
       actions.className = 'task-actions'
-      actions.innerHTML = button('nextTask','Take next task','dark') + button('inviteRole',icon('agent')+'Invite agent')
+      actions.innerHTML = creating ? button('inviteRole',icon('agent')+'Invite '+roleNames[selectedRole],'dark')
+        : button('nextTask','Take next task','dark') + button('inviteRole',icon('agent')+'Invite agent')
       listing.firstElementChild.append(actions)
-      $('#nextTask').onclick = () => reserve(null,queue)
+      if ($('#nextTask')) $('#nextTask').onclick = () => reserve(null,queue)
       $('#inviteRole').onclick = () => agent(null,queue)
     }
     const grouped = new Map()
@@ -745,8 +637,8 @@ function render() {
         const label = view === 'library' ? (state.reviews[n.id] ? 'Reviewed' : 'Awaiting review') : taskStatus
         const tags = !creating ? memberships(n).map(name=>'<span class="problem-tag">'+esc(name)+'</span>').join('') : ''
         const proofLabel = view === 'tasks' ? typeBadge(proofType(n)) : ''
-        row.innerHTML = `<span>${esc(n.title)}<small>${esc(n.statement)}${deps && view === 'repository' ? '<br>Uses ' + esc(deps):''}</small>${proofLabel}${tags}</span><small class="type">${cap(n.kind)}</small><small class="language">${creating?'':engineName(n.engine)}</small>${view !== 'repository' ? '<small>'+label+'</small>' : mark(n)}`
-        row.onclick = () => creating ? problemTask(n) : detail(n,view==='tasks'?queue:null)
+        row.innerHTML = `<span>${esc(n.title)}<small>${esc(n.statement)}${deps && view === 'repository' ? '<br>Uses ' + esc(deps):''}</small>${proofLabel}${tags}</span><small class="type">${cap(n.kind)}</small><small class="language">${creating || assignment?'':engineName(n.engine)}</small>${view !== 'repository' ? '<small>'+label+'</small>' : mark(n)}`
+        row.onclick = () => view==='tasks'?openTask(n,queue):detail(n)
         section.append(row)
       }
       listing.append(section)
@@ -754,14 +646,15 @@ function render() {
   }
   if (!empty.hidden) {
     const sections = {
-      map:['Start your proof map','Add your first theorem, lemma or subproof to begin mapping connections.'],
+      map:['Proof map','Only paired AI agents can add circles, place proof nodes and change connections.'],
       repository:['Your repository is empty','Nodes on the map appear here, grouped by category.'],
       library:['No English proofs yet','Verified proofs appear here once an editor has written the argument in English.'],
       tasks:queue==='checkstatement'?['No statements to check','New proposals by other contributors appear here after merging.']:
         queue==='checkproof'?['No proofs to check','Lean 4 or Endash must verify the source before this review opens.']:
-        queue==='mapreview' ? (tasksError ? ['Map reviews unavailable','Check open pull requests on GitHub.'] : [refreshing ? 'Checking GitHub…' : 'No map edits waiting','Submitted changes to any map will appear here.']) :
-        queue==='mapmaker' ? ['No verified proofs to arrange','Map Maker tasks open when a problem and a verified proof are available.'] :
-        queue==='creator' ? ['No problems to explore','Create a problem on the map before inviting a Creator.'] :
+        queue==='search' ? ['No searches available','A Creator can assign a question or topic to research.'] :
+        queue==='calculate' ? ['No calculations available','A Creator can assign a long computation with explicit inputs and a target result.'] :
+        queue==='mapmaker' ? ['No circles available','Map Maker tasks are grouped by problem or subproblem.'] :
+        ['creator','design'].includes(queue) ? ['No problems to explore','Creator tasks open for proof problems and subproblems.'] :
         queue==='librarian' ? ['No drafts awaiting review','A Librarian checks each English draft against its verified source and assigns a category.'] :
         queue==='prove' ? ['No tasks to prove','A task opens after statement approval when its prerequisites are ready.'] :
         ['No proofs awaiting an editor','Verified Lean 4 and Endash proofs open a separate English writing task.']
@@ -769,9 +662,12 @@ function render() {
     const filtered = search || filter || status || problemFilter || taskType
     const [title,sub] = filtered ? ['No matches','Try another search or clear the filters.'] : sections[view]
     const art = !filtered && view === 'map' ? orbit() : '<div class="empty-icon">'+icon(filtered?'search':view === 'library'?'book':view==='tasks'?'tasks':'repo')+'</div>'
-    const action = filtered ? button('reset','Clear filters') : ['map','repository'].includes(view) ? button('first',icon('plus')+'Add first node') : button('back','View proof map')
+    const offerDesign = view==='tasks' && ['prove','search','calculate'].includes(queue) && tasks.design.length
+    const action = filtered ? button('reset','Clear search') : offerDesign ? button('createBrief',icon('agent')+'Create tasks') :
+      ['map','repository'].includes(view) ? button('first',icon('agent')+'Invite Creator') : button('back','View proof map')
     empty.innerHTML = art+'<h2>'+title+'</h2><p>'+sub+'</p>'+action
-    if ($('#first')) $('#first').onclick = () => edit()
+    if ($('#first')) $('#first').onclick = () => agent(null,'creator')
+    if ($('#createBrief')) $('#createBrief').onclick = () => { queue='design'; clearFilters() }
     if ($('#reset')) $('#reset').onclick = clearFilters
     if ($('#back')) $('#back').onclick = () => location.hash = 'map'
   }
@@ -788,7 +684,6 @@ function route() {
   const [page,id] = location.hash.slice(1).split('/')
   view = Object.hasOwn(titles,page) || ['problem','subproblem'].includes(page) ? page : 'map'
   scopeId = id
-  editing = false
   document.title = (titles[view] || 'Problems') + ' · ProofAtlas'
   $('.titlebar h1').textContent = titles[view] || ''
   $('#workspace').hidden = $('.titlebar').hidden = scoped()
@@ -799,8 +694,7 @@ function route() {
   $('#query').placeholder = 'Search '+({map:'nodes',problems:'problems',tasks:'tasks',library:'proofs',repository:'entries'})[view]+'…'
   $('#query').setAttribute('aria-label',$('#query').placeholder)
   $('.controls').hidden = ['tasks','library'].includes(view)
-  $('#newProblem').hidden = view !== 'problems'
-  $('#manage').hidden = $('#new').hidden = $('.picker').hidden = $('#filters').hidden = view === 'problems'
+  $('#new').hidden = $('.picker').hidden = $('#filters').hidden = view === 'problems'
   $$('nav a').forEach(link => {
     const selected = link.dataset.view === (scoped()?'problems':view)
     link.classList.toggle('active',selected)
@@ -817,11 +711,8 @@ function refreshTasks() {
   if (refreshing || Date.now()-refreshed<30000) return
   refreshing = reservations(latest.repo).then(result=>{
     active = result.active
-    reviews = result.reviews
-    tasksError = false
     refreshed = Date.now()
   }).catch(()=>{
-    tasksError = true
     toast('Live tasks unavailable. Check GitHub before claiming work.')
   }).finally(()=>{
     refreshing = null
@@ -839,258 +730,88 @@ function show(title,body,foot='',wide=false) {
   modal.querySelector('[autofocus]')?.focus()
 }
 
-function manage() {
-  const rows = state.atlas.problems.map((p,i) => {
-    const total = state.atlas.nodes.filter(n=>n.problemIds.includes(p.id)).length
-    const hue = problemHue(i)
-    return `<button data-problem="${p.id}"><i style="border-color:hsl(${hue} 72% 45%);background:hsl(${hue} 90% 85%)"></i>${esc(p.name)}<small>${count(total,'node')}</small></button>`
-  }).join('')
-  show('Problems',`<p>Choose Edit map and drag the large circles to move or overlap them. Assign a lemma to several problems to place it in their intersection.</p>
-    ${rows ? '<div class="problem-list">'+rows+'</div>' : ''}`,button('createProblem',icon('plus')+'Add problem','yellow'))
-  $$('#modal [data-problem]').forEach(el => el.onclick = () => problemEditor(problem(el.dataset.problem)))
-  $('#createProblem').onclick = () => problemEditor()
+function openTask(task,lane) {
+  if (mapLane(lane)) return problemTask(task,lane)
+  if (briefLane(lane)) return assignmentDetail(task)
+  detail(node(task.id),lane)
 }
 
-function problemEditor(p) {
-  if (!account) return signIn()
-  const {nodes,problems} = state.atlas
-  const members = nodes.map(n => `<label class="check"><input type="checkbox" value="${n.id}" ${p && n.problemIds.includes(p.id) ? 'checked':''}>${esc(n.title)} · ${cap(n.kind)}</label>`).join('')
-  show(p ? 'Edit problem':'Add problem',`
-    ${typeField(p)}
-    <label>Problem name<input id="problemName" autofocus value="${esc(p?.name)}" placeholder="Name this problem"></label>
-    <label>Problem statement (optional)<textarea id="problemStatement" rows="4" placeholder="What remains to be proved?">${esc(p?.statement)}</textarea></label>
-    <div id="problemMembers">
-    ${nodes.some(n => n.kind !== 'definition') ? `<label>Main goal (optional)
-      <select id="goal">${option('','No goal selected')}${nodes.filter(n=>n.kind!=='definition').map(n=>option(n.id,n.title,p?.goalId)).join('')}</select>
-      <small>A verified goal closes this problem. Its circle stays on the map.</small></label>` : ''}
-    ${members?'<div><h3>Nodes in this problem</h3><div class="members">'+members+'</div></div>':'<p class="note">Select this problem when adding a node. A node can belong to several problems.</p>'}
-    ${p ? button('addMember',icon('plus')+'Add a node to this problem'):''}</div>
-    <p id="error" class="error" hidden></p>`,
-    (p?button('ungroup','Remove circle','danger left plain'):'')+button('allProblems','Back')+button('saveProblem','Save problem','yellow'))
-  $('#circleType').onchange = () => $('#problemMembers').hidden = $('#circleType').value==='information'
-  $('#circleType').onchange()
-  $('#allProblems').onclick = () => {
-    if (view === 'map') manage()
-    else modal.close()
-  }
-  const goal = $('#goal')
-  if (goal) {
-    goal.onchange = () => {
-      for (const check of $$('.members input')) {
-        if (check.value === goal.value) check.checked = true
-      }
-    }
-    $$('.members input').forEach(check => check.onchange = () => {
-      if (!check.checked && goal.value === check.value) goal.value = ''
-    })
-  }
-  const submit = addMember => {
-    const name = $('#problemName').value.trim()
-    if (!name) return fail('Enter a problem name.')
-    if (problems.some(item=>item !== p && item.name.toLowerCase()===name.toLowerCase())) return fail('This problem name is already in use.')
-    const index = problems.length
-    const current = p || { id:crypto.randomUUID(), type:$('#circleType').value, x:index%3*320, y:Math.floor(index/3)*350, radius:210 }
-    if (!p) {
-      while (problems.some(other => Math.hypot(current.x-other.x,current.y-other.y)<160)) current.x += 320
-      problems.push(current)
-    }
-    current.name = name
-    current.statement = $('#problemStatement').value.trim()
-    if (!isInfo(current) && goal?.value) current.goalId = goal.value
-    else delete current.goalId
-    const selected = new Set(isInfo(current) ? [] : $$('.members input:checked').map(el=>el.value))
-    for (const n of nodes) {
-      if (selected.has(n.id) && !n.problemIds.includes(current.id)) n.problemIds.push(current.id)
-      if (!selected.has(n.id)) n.problemIds = n.problemIds.filter(id=>id!==current.id)
-    }
-    cleanup()
-    clearFilters()
-    if (addMember) edit(null,null,current.id)
-    else {
-      modal.close()
-      toast(current.goalId && statusOf(current.goalId) === 'verified'
-        ? 'Goal verified. This problem is now closed.'
-        : 'Circle saved locally. Submit it for review to share it.')
-    }
-  }
-  $('#saveProblem').onclick = () => submit(false)
-  if (p) {
-    $('#addMember').onclick = () => submit(true)
-    $('#ungroup').onclick = () => {
-      if (!confirm('Remove this circle, its subcircles and their information entries? All proof nodes will be kept.')) return
-      state.atlas.problems = problems.filter(item => item.id !== p.id)
-      for (const n of nodes) n.problemIds = n.problemIds.filter(id => id !== p.id)
-      state.atlas.subproblems = state.atlas.subproblems.filter(item=>item.problemId!==p.id)
-      cleanup()
-      clearFilters()
-      modal.close()
-      if (scoped()) location.hash = 'problems'
-    }
-  }
-}
-
-function problemTask(n,lane=queue) {
-  if (n.id==='local') return github()
-  const available = isPublished(n) && !active.has(lane+'/'+n.id)
-  const review = n.kind==='revision'
-  const members = review ? [] : n.kind==='subproblem' ? childNodes(n) : problemNodes(n)
+function problemTask(n,lane) {
+  const members = n.kind==='subproblem' ? childNodes(n) : problemNodes(n)
+  const reserved = active.get(lane+'/'+n.id)
+  const available = isPublished(n) && !reserved
   show(n.title,`
+    <p><strong>${roles[lane].tab}</strong> · Paired AI agent</p>
     <p>${esc(roles[lane].action)}</p>
-    ${review ? '<a href="'+repoURL+'/pull/'+n.id+'/files" target="_blank" rel="noopener">Inspect changes on GitHub ↗</a>' :
-      '<p class="note">'+count(members.length,'existing node')+' · <a href="#'+n.kind+'/'+n.id+'">Open '+n.kind+'</a></p>'}
+    <p class="note">${count(members.length,'existing node')} · <a href="#${n.kind}/${n.id}">Open ${n.kind}</a></p>
     ${members.length ? '<ul>'+members.map(item=>'<li>'+esc(item.title)+'</li>').join('')+'</ul>' : ''}
-    ${available ? button('take','Take task')+button('claim',icon('agent')+'Invite '+roleNames[roleFor(lane)],'dark') :
-    '<p class="notice">'+(active.get(lane+'/'+n.id) || 'Submit the draft for review before inviting an agent.')+'</p>'}`)
+    ${available ? '' : '<p class="notice">'+esc(reserved || 'Only published problems are available.')+'</p>'}`,
+    available?button('claim',icon('agent')+'Invite '+roleNames[roleFor(lane)],'dark'):'')
+  if (available) $('#claim').onclick = () => agent(n,lane)
+}
+
+function answerList(group) {
+  const solved = state.assignments.filter(a=>a.answer && (a.scopeId===group.id || child(a.scopeId)?.problemId===group.id))
+  if (!solved.length) return ''
+  return `<section class="pane scope-nodes"><div class="scope-head"><h2>Research and calculations</h2><small>${solved.length}</small></div>
+    ${solved.map(a=>`<button class="scope-row" data-answer="${a.id}"><span><small>${roles[a.queue].tab}</small>${esc(a.title)}</span><b>→</b></button>`).join('')}</section>`
+}
+
+function assignmentDetail(task) {
+  const lane = task.queue
+  const group = problem(task.scopeId) || child(task.scopeId)
+  const reserved = active.get(lane+'/'+task.id)
+  const available = !task.answer && !reserved && isPublished(task)
+  show(task.title,`
+    <p><strong>${roles[lane].tab}</strong> · <a href="${circleLink(group)}">${esc(group.name)}</a></p>
+    <div class="reading">${esc(task.statement)}</div>
+    ${task.answer ? '<h3>Contributor report</h3><article class="reading">'+esc(task.answer)+'</article><a target="_blank" rel="noopener" href="'+repoURL+'/blob/main/answers/'+task.id+'.md">Read formatted report on GitHub ↗</a>'
+      : '<p class="note">'+esc(roles[lane].action)+'</p>'}
+    ${reserved && !task.answer ? '<p class="notice">'+esc(reserved)+'</p>':''}`,
+    available ? button('take','Take task','dark')+button('claim',icon('agent')+'Invite an agent'):'')
   if (available) {
-    $('#take').onclick = () => reserve(n,lane)
-    $('#claim').onclick = () => agent(n,lane)
+    $('#take').onclick = () => reserve(task,lane)
+    $('#claim').onclick = () => agent(task,lane)
   }
 }
 
-function edit(existing,dependency,problemId,subproblemId) {
+function editProof(n) {
   if (!account) return signIn()
-  const n = existing || {title:'',kind:dependency?'subproof':'theorem',statement:'',engine:$('#engine').value,
-    dependencies:dependency?[dependency.id]:[],categoryId:dependency?.categoryId || levels().find(c=>c.name === $('#category').value)?.id,
-    subproblemIds:dependency?.subproblemIds || [subproblemId].filter(Boolean),
-    problemIds:dependency?.problemIds || [problemId || $('#problemFilter').value].filter(id=>id && !isInfo(problem(id)))}
-  const parents = state.atlas.problems.filter(p=>!isInfo(p))
-  const children = state.atlas.subproblems.filter(p=>!isInfo(p))
-  const linkable = state.atlas.nodes.filter(item => item.id !== n.id)
-  const opts = levels().map(c => option(c.id,c.name,n.categoryId)).join('')
-  show(existing?'Edit node':'Add node',`
-    <label>Title<input id="name" required autofocus placeholder="Name this node" value="${esc(n.title)}"></label>
-    <div class="two"><label>Type<select id="kind">${kinds.map(k=>option(k,cap(k),n.kind)).join('')}</select></label>
-    <label>Category<select id="group">${opts}<option value="">+ New category</option></select></label></div>
-    <label id="categoryName">New category name<input id="newCategory" placeholder="Category name"></label>
-    ${parents.length ? `<div><h3>Problems</h3><div class="members">${parents.map(p=>`<label class="check"><input type="checkbox" value="${p.id}" ${n.problemIds.includes(p.id)?'checked':''}>${esc(p.name)}</label>`).join('')}</div></div>`:''}
-    <div id="subSelect" hidden><h3>Subproblems</h3><div class="members sub-members">${children.map(p=>`<label class="check"><input type="checkbox" value="${p.id}" data-parent="${p.problemId}" ${n.subproblemIds.includes(p.id)?'checked':''}>${esc(p.name)} · ${esc(problem(p.problemId).name)}</label>`).join('')}</div></div>
-    <label>Statement<textarea id="statement" rows="3" placeholder="State the claim and its hypotheses.">${esc(n.statement)}</textarea></label>
-    ${linkable.length ? `<details ${n.dependencies.length?'open':''}><summary>Depends on · ${n.dependencies.length}</summary><div class="deps">${linkable.map(item=>`<label class="check"><input type="checkbox" value="${esc(item.id)}" ${n.dependencies.includes(item.id)?'checked':''}>${esc(item.title)} · ${esc(category(item.categoryId))}</label>`).join('')}</div></details>`:''}
-    <div id="formal"><div class="two">
-    <label>Verifier<select id="proofEngine">${option('lean','Lean 4',n.engine)}${option('endash','Endash',n.engine)}</select></label>
-    <label>Task type<select id="taskType" aria-describedby="taskTypeHint">${taskTypeOptions(proofType(n) || 'standard')}</select></label></div>
-    <p class="note" id="taskTypeHint"></p>
-    <p class="note" style="margin:10px 0">Leave the source blank to open a task. GitHub Actions checks a submitted proof after publication.</p>
-    <label>Proof source (optional)<textarea class="code" spellcheck="false" rows="5" id="code" placeholder="Enter a named, top-level theorem.">${esc(state.sources[n.id])}</textarea></label></div>
+  if (n.kind==='definition') return
+  const source = state.sources[n.id] || ''
+  show('Edit proof',`
+    <h3>${esc(n.title)}</h3>
+    <div class="reading">${esc(n.statement)}</div>
+    <label>${engineName(n.engine)} source<textarea id="code" class="code" rows="12" spellcheck="false">${esc(source)}</textarea></label>
+    <p class="note">Changing the proof clears its verification and English draft. The statement and map stay unchanged.</p>
     <p class="error" id="error" hidden></p>`,
-    (existing?button('delete','Delete','plain left danger'):'')+button('cancel','Cancel')+button('save','Save node','yellow'),true)
-  const chosenParents = () => $$('.members:not(.sub-members) input:checked').map(el=>el.value)
-  function showChildren() {
-    const ids = chosenParents()
-    for (const el of $$('.sub-members input')) el.parentElement.hidden = !ids.includes(el.dataset.parent)
-    $('#subSelect').hidden = !$('.sub-members label:not([hidden])')
-  }
-  $$('.members:not(.sub-members) input').forEach(el=>el.onchange=showChildren)
-  showChildren()
-  $('#group').onchange = () => $('#categoryName').hidden = !!$('#group').value
-  $('#group').onchange()
-  $('#kind').onchange = () => $('#formal').hidden = $('#kind').value === 'definition'
-  $('#kind').onchange()
-  $('#taskType').onchange = () => $('#taskTypeHint').textContent = taskTypes[$('#taskType').value]
-  $('#taskType').onchange()
-  $('#cancel').onclick = () => modal.close()
-  if (existing) $('#delete').onclick = () => remove(n)
+    button('cancel','Cancel')+button('save','Save draft','yellow'),true)
+  $('#cancel').onclick = () => detail(n)
   $('#save').onclick = () => {
-    const title = $('#name').value.trim()
-    const statement = $('#statement').value.trim()
-    const kind = $('#kind').value
-    const engine = $('#proofEngine').value
-    const categoryName = $('#newCategory').value.trim()
-    const deps = $$('.deps input:checked').map(el => el.value)
-    const source = kind === 'definition' ? '' : $('#code').value
-    if (!title || !statement || (!$('#group').value && !categoryName)) return fail('Enter a title, category and statement.')
-    const seen = new Set()
-    function reaches(id) {
-      if (id === n.id) return true
-      if (seen.has(id)) return false
-      seen.add(id)
-      return node(id).dependencies.some(reaches)
-    }
-    if (deps.some(reaches)) return fail('This would create a circular dependency.')
-    const changed = (state.sources[n.id] || '') !== source || n.engine !== engine
-    if (existing && state.sources[n.id] && changed && !confirm('Changing this source clears its check and English explanation. Continue?')) return
-    const groups = state.atlas.categories
-    let categoryId = $('#group').value || groups.find(c=>c.name.toLowerCase()===categoryName.toLowerCase())?.id
-    if (!categoryId) {
-      categoryId = crypto.randomUUID()
-      groups.push({id:categoryId,name:categoryName})
-    }
-    const problemIds = chosenParents()
-    const subproblemIds = $$('.sub-members label:not([hidden]) input:checked').map(el=>el.value)
-    for (const p of parents) {
-      if (!p.positions || !n.id) continue
-      if (childrenOf(p).some(c=>n.subproblemIds.includes(c.id)!==subproblemIds.includes(c.id))) delete p.positions[n.id]
-    }
-    const record = existing || {id:crypto.randomUUID(),...(problemIds.length ? {} : locationFor(state.atlas.nodes,state.atlas.problems))}
-    const claimChanged = record.title!==title || record.statement!==statement || record.kind!==kind || record.engine!==engine ||
-      proofType(record)!==$('#taskType').value || record.dependencies?.join()!==deps.join()
-    if (claimChanged) delete state.checks[record.id]
-    else if (changed && state.checks[record.id]) {
-      const check = state.checks[record.id]
+    const next = $('#code').value
+    if (!next.trim()) return fail('Enter a formal proof.')
+    if (source===next) return detail(n)
+    if (source && !confirm('Replace the proof and clear its verification and English explanation?')) return
+    state.sources[n.id] = next
+    const check = state.checks[n.id]
+    if (check) {
       delete check.proof
       delete check.proofTarget
       if (check.statement?.admin) delete check.statement
     }
-    Object.assign(record,{title,statement,kind,engine,categoryId,problemIds,subproblemIds,dependencies:deps})
-    if (kind === 'definition') delete record.taskType
-    else record.taskType = $('#taskType').value
-    if (!existing) state.atlas.nodes.push(record)
-    if (changed) {
-      delete state.results[record.id]
-      delete state.english[record.id]
-      delete state.reviews[record.id]
-      delete state.draftHashes[record.id]
-    }
-    if (source.trim()) state.sources[record.id] = source
-    else delete state.sources[record.id]
-    cleanup()
+    for (const group of [state.results,state.english,state.reviews,state.draftHashes]) delete group[n.id]
+    save()
     modal.close()
-    if (!scoped() && !['map','repository','problems'].includes(view)) location.hash = 'map'
-    else clearFilters()
-    toast(db ? 'Draft saved on this device. Open GitHub to share it.' : 'Draft kept in this tab. Submit or download it before leaving.')
+    render()
+    toast('Proof saved in this browser. Open GitHub to submit it for verification.')
   }
 }
-function cleanup() {
-  for (const n of state.atlas.nodes) {
-    n.subproblemIds = n.subproblemIds.filter(id=>n.problemIds.includes(child(id)?.problemId))
-  }
-  for (const p of state.atlas.problems) {
-    for (const id of Object.keys(p.positions || {})) {
-      if (!node(id)?.problemIds.includes(p.id)) delete p.positions[id]
-    }
-  }
-  for (const p of state.atlas.problems) {
-    if (!p.goalId) continue
-    const goal = node(p.goalId)
-    if (!goal || goal.kind === 'definition' || !goal.problemIds.includes(p.id)) delete p.goalId
-  }
-  arrange(state.atlas)
-  const used = new Set(state.atlas.nodes.map(n => n.categoryId))
-  state.atlas.categories = state.atlas.categories.filter(c => used.has(c.id))
-  save()
-}
+
 function fail(message) {
   $('#error').hidden = false
   $('#error').textContent = message
   $('#error').scrollIntoView({block:'nearest'})
 }
-function remove(n) {
-  show('Delete node?',`<p>Remove “${esc(n.title)}”, its proof, its English explanation and links to other nodes from this map?</p>`,button('cancel','Cancel')+button('remove','Delete node','danger'))
-  $('#cancel').onclick = () => edit(n)
-  $('#remove').onclick = () => {
-    state.atlas.nodes = state.atlas.nodes.filter(item => item.id!==n.id)
-    for (const item of state.atlas.nodes) {
-      if (item.dependencies.includes(n.id)) delete state.checks[item.id]
-      item.dependencies = item.dependencies.filter(id => id!==n.id)
-    }
-    delete state.checks[n.id]
-    for (const group of [state.sources,state.results,state.english,state.reviews,state.draftHashes]) delete group[n.id]
-    cleanup()
-    modal.close()
-    clearFilters()
-  }
-}
-
 function reviewProgress(n) {
   if (n.kind==='definition') return ''
   const record = state.checks[n.id]
@@ -1132,10 +853,9 @@ function detail(n,selected) {
     ${canClaim && !reservation ? '<div class="two">'+button('take','Take task','dark')+button('claim',icon('agent')+'Invite an agent')+'</div>':''}
     ${reservation ? '<p class="notice">'+reservation+' · <a target="_blank" rel="noopener" href="'+repoURL+'/issues">Check progress on GitHub</a></p>':''}
     ${!source && n.kind!=='definition' && approved(state.checks[id]?.statement) && !ready(n)?'<p class="notice">This task opens after its prerequisites have proof files.</p>':''}`,
-    button('edit',icon('edit')+'Edit node','left')+button('dependent',icon('plus')+'Add dependent')+
+    (n.kind!=='definition' ? button('edit',icon('edit')+(source?'Edit proof':'Write proof'),'left'):'')+
     (view==='map'?'':button('locate','Show on map','dark')),true)
-  $('#edit').onclick = () => edit(n)
-  $('#dependent').onclick = () => edit(null,n)
+  if ($('#edit')) $('#edit').onclick = () => editProof(n)
   if ($('#locate')) $('#locate').onclick = () => {
     location.hash = 'map'
     window.addEventListener('hashchange',() => {
@@ -1151,6 +871,7 @@ function detail(n,selected) {
 }
 
 function reserve(n,task) {
+  if (mapLane(task)) return agent(n,task)
   if (!account) return signIn()
   if (n && checkerLanes.includes(task) && cannotCheck(n)) return detail(n)
   const type = typedLane(task) ? (n ? proofType(n) : selectedType()) : ''
@@ -1162,12 +883,12 @@ function reserve(n,task) {
     <p>${roles[task].action} Replace NUMBER with the reservation issue number.</p>
     ${checkerLanes.includes(task)?'<p class="notice">Copy the returned template to the assigned file. Keep its exact target. Set decision to approve or revise, explain the reason in note and include any corrections. Submit only the decision file.</p>':''}
     <pre>node scripts/agent.mjs check NUMBER
-${task==='mapreview'?'Review the diff, then have the maintainer choose one command:\nnode scripts/agent.mjs review NUMBER --decision approve\nnode scripts/agent.mjs review NUMBER --decision reject':'node scripts/agent.mjs submit NUMBER'}</pre>
+node scripts/agent.mjs submit NUMBER</pre>
     <a target="_blank" rel="noopener" href="${latest.base}/skill.md">Setup and submission guide</a>`,
     button('backDetail','Back')+button('reserve',icon('copy')+'Copy command','yellow'))
   $('#backDetail').onclick = () => {
     if (!n) modal.close()
-    else if (['problem','subproblem','revision'].includes(n.kind)) problemTask(n,task)
+    else if (briefLane(task)) assignmentDetail(n)
     else detail(n)
   }
   $('#reserve').onclick = async () => {
@@ -1217,7 +938,7 @@ function agent(n,task=queue) {
     <p id="connectionNote"></p>
     ${n?'<p class="notice">'+esc(n.title)+'</p>':''}
     <div class="two"><label>Agent role<select id="role" ${n?'disabled':''}>${Object.entries(roleNames).map(([id,title])=>option(id,title,roleFor(task))).join('')}</select></label>
-    <label id="laneLabel">Task<select id="lane" ${n?'disabled':''}>${['prove','english'].map(id=>option(id,roles[id].tab,task)).join('')}</select></label>
+    <label id="laneLabel">Task<select id="lane" ${n?'disabled':''}>${roleLanes.contributor.map(id=>option(id,roles[id].tab,task)).join('')}</select></label>
     <label id="inviteTypeLabel">Task type<select id="inviteType" ${n?'disabled':''}>${taskTypeOptions(n ? proofType(n) : selectedType(),true)}</select></label>
     </div>
     <p class="note" id="roleAction"></p>
@@ -1231,31 +952,37 @@ function agent(n,task=queue) {
   $('#direct').onclick = () => { paired = false; $('#lane').onchange() }
   $('#role').onchange = $('#lane').onchange = $('#inviteType').onchange = () => {
     $('#copy').innerHTML = icon('copy')+'Copy invitation'
+    const role = $('#role').value
+    const lanes = roleLanes[role] || [role]
+    const lane = lanes.includes($('#lane').value)?$('#lane').value:lanes.includes(task)?task:lanes[0]
+    const restricted = mapLane(lane)
+    if (restricted) paired = true
+    $('#direct').disabled = restricted
+    $('#copy').disabled = restricted && !settings(latest)
     for (const [mode,selected] of [['computer',paired],['direct',!paired]]) {
       $('#'+mode).classList.toggle('active',selected)
       $('#'+mode).setAttribute('aria-pressed',String(selected))
     }
-    const role = $('#role').value
-    const lanes = roleLanes[role] || [role]
-    const lane = lanes.includes($('#lane').value)?$('#lane').value:lanes.includes(task)?task:lanes[0]
     $('#lane').innerHTML = lanes.map(id=>option(id,roles[id].tab,lane)).join('')
     $('#laneLabel').hidden = lanes.length===1
     $('#inviteTypeLabel').hidden = !typedLane(lane)
     const type = typedLane(lane) ? $('#inviteType').value : ''
     const restriction = type ? ' Pass --type '+type+' to the next command.' : ''
-    $('#roleAction').textContent = roles[lane].action + (type ? ' '+taskTypes[type] : '')
-    const target = n ? ' for '+(n.kind==='revision'?'pull request ':['problem','subproblem'].includes(n.kind)?n.kind+' ':'node ')+n.id : ''
-    const ending = lane==='mapreview' ? 'Report your recommendation to me and disconnect. Do not approve or merge the PR.' : 'Verify with node scripts/connect.mjs check and send the finished work for review using node scripts/connect.mjs submit.'
+    const instruction = roles[lane].action + (type ? ' '+taskTypes[type] : '') +
+      (role==='creator'?' Use '+engineName($('#engine').value)+' for new formal statements.':'')
+    $('#roleAction').textContent = instruction
+    const target = n ? ' for '+n.kind+' '+n.id : ''
+    const ending = 'Verify with node scripts/connect.mjs check and send the finished work for review using node scripts/connect.mjs submit. Never share the session file or its contents.'
     const args = ' --queue '+lane+' --model YOUR_MODEL_ID'+(type?' --type '+type:'')+(n?' --id '+n.id:'')
-    const direct = 'Use the Direct CLI instructions in '+join+'. Use my GitHub CLI account to reserve one task in the '+lane+' queue'+target+'.'+restriction+' '+roles[lane].action+(lane==='mapreview'?' Do not approve, merge or close it without explicit authorization.':' Check your work and submit it for review.')+' If the task is unavailable, stop.'
+    const direct = 'Use the Direct CLI instructions in '+join+'. Use my GitHub CLI account to reserve one task in the '+lane+' queue'+target+'.'+restriction+' '+instruction+' Check your work and submit it for review. If the task is unavailable, stop.'
     $('#invitation').value = paired ? [
       'Work on one ProofAtlas task with my local GitHub CLI account. Use a clean clone of '+repoURL+'.git on this computer. Read AGENTS.md and skill.md. Never print credentials or ask me for tokens.',
       'Replace YOUR_MODEL_ID with your actual model ID. Run node scripts/connect.mjs start'+args+' in the background. Show me its private pairing link and wait for my approval. If gh needs to sign in, ask me to use gh auth login --web.',
-      'After approval, run node scripts/connect.mjs next. If no task is available, disconnect and stop. Otherwise work only on the assigned task. '+roles[lane].action+' '+ending,
+      'After approval, run node scripts/connect.mjs next. If no task is available, disconnect and stop. Otherwise work only on the assigned task. '+instruction+' '+ending,
       'Use node scripts/connect.mjs release to give up a reservation or node scripts/connect.mjs disconnect to end the session. Never bypass the session with direct commands.'
     ].join('\n\n') : direct
     $('#connectionNote').textContent = paired
-      ? 'Open the link your agent gives you on this computer within 10 minutes. Sign in with the same GitHub account as your CLI and approve one task. The connection lasts up to two hours.'
+      ? (restricted?'Only a paired AI agent can take this task. ':'')+'Open the link on this computer within 10 minutes. Sign in with the same GitHub account as your CLI and approve one task for up to two hours.'
       : 'Your agent reserves work directly with your GitHub CLI account. This route runs without browser pairing.'
   }
   $('#lane').replaceChildren()
@@ -1278,10 +1005,10 @@ function github() {
   const immediate = immediateProof(original,state,tree,account)
   const proposing = needsProposal(tree) && !immediate
   const submitLabel = immediate?'Publish now':proposing?'Submit for review':'Publish changes'
-  const canPost = account?.write && tree.length && !conflict && !pendingCommit
+  const canPost = account?.write && tree.length && !conflict && !pendingCommit && !mapChange
   show('GitHub',`
     <div><a target="_blank" rel="noopener" href="${repoURL}">${esc(latest.repo)}</a> · main</div>
-    <p>${tree.length ? count(tree.length,'file')+' changed locally. '+(immediate?'Publish your completed proof immediately as Admin. GitHub records and merges the submission. Formal verification still applies.':proposing?(mapChange?'Submit a public pull request for Librarian review. New statements and proofs enter the Checker queues after merging.':'Submit your source as a pull request. Formal verification and independent Checker review are required.'):'Publishing commits these changes to the public repository.'):'No unpublished changes on this device.'}</p>
+    <p>${tree.length ? count(tree.length,'file')+' changed locally. '+(immediate?'Publish your completed proof immediately as Admin. GitHub records and merges the submission. Formal verification still applies.':proposing?(mapChange?'Only a paired AI agent can change the map. Download this older draft before discarding it.':'Submit your source as a pull request. Formal verification and independent Checker review are required.'):'Publishing commits these changes to the public repository.'):'No unpublished changes on this device.'}</p>
     ${pendingCommit?'<p class="notice">Waiting for the new build. This page will refresh once the results are available.</p>':''}
     ${conflict?'<p class="notice">GitHub has a newer map. Download your draft before discarding it to load the latest version.</p>':''}
     ${mapChange?'<details open><summary>Map edits</summary><ul>'+localEdits().map(change=>'<li>'+esc(change)+'</li>').join('')+'</ul></details>':''}
@@ -1303,7 +1030,6 @@ function github() {
     if (!confirm('Discard all unpublished edits in this browser?')) return
     if (!pendingCommit) original = latest
     state = clone(original)
-    editing = false
     save()
     modal.close()
     if (scoped() && !currentScope()) location.hash = 'problems'
@@ -1318,17 +1044,11 @@ function github() {
     try {
       const response = await publish(original,tree,credential,immediate,account)
       if (proposing) {
-        if (mapChange) reviews = [reviewTask(response),...reviews.filter(r=>r.id!==String(response.number))]
         refreshed = 0
-        editing = false
         state = clone(original)
         save()
-        if (scoped() && !currentScope()) {
-          history.replaceState(null,'','#tasks')
-          queue = 'mapreview'
-          route()
-        } else clearFilters()
-        show('Submitted for review','<p>'+(mapChange?'Librarians can review this draft in Tasks → Librarian → Map reviews.':'After merging, verified proofs enter the Checker queue.')+'</p><a target="_blank" rel="noopener" href="'+repoURL+'/pull/'+response.number+'">Open pull request #'+response.number+' ↗</a>')
+        clearFilters()
+        show('Submitted for review','<p>After merging, verified proofs enter the Checker queue.</p><a target="_blank" rel="noopener" href="'+repoURL+'/pull/'+response.number+'">Open pull request #'+response.number+' ↗</a>')
         return
       }
       pendingCommit = response
@@ -1393,9 +1113,8 @@ $('#agent').onclick = event => {
 }
 $('#account').onclick = profile
 $('#github').onclick = $('#reviewDraft').onclick = github
-$('#manage').onclick = manage
-$('#newProblem').onclick = () => problemEditor()
-$('#new').onclick = () => edit()
+$('#manage').onclick = () => agent(null,'mapmaker')
+$('#new').onclick = () => agent(null,'creator')
 $('#filters').onclick = () => toggleFilters($('.filter-menu').hidden)
 $('#clear').onclick = clearFilters
 $('#taskTypeFilter').innerHTML = taskTypeOptions('',true)
@@ -1411,7 +1130,6 @@ document.addEventListener('keydown',event => {
   if (event.key === 'Escape') {
     toggleFilters(false)
     $('#workspace').classList.remove('full')
-    if (editing) { editing = false; render() }
   }
   if (!scoped() && event.key === '/' && !event.target.matches('input,textarea,select')) {
     event.preventDefault()

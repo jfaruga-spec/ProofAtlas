@@ -63,25 +63,37 @@ async function exchange(grant,env,headers,error) {
   }
 }
 
-const queues = ['prove','english','creator','mapmaker','checkstatement','checkproof','librarian','mapreview']
+const mapQueues = ['creator','design','mapmaker']
+const queues = ['prove','search','calculate','english','checkstatement','checkproof','librarian',...mapQueues]
 const pairFields = ['nonce','port','userId','login','queue','model','type','id']
+const attestationFields = ['userId','login','model','queue','id','issue','digest','issuedAt']
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const lifetime = 2 * 60 * 60 * 1000
 const encoder = new TextEncoder()
 
-function validPairRequest(value) {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== pairFields.length ||
-      !pairFields.every(key=>Object.hasOwn(value,key))) return false
-  const {nonce,port,userId,login,queue,model,type,id} = value
-  return typeof nonce === 'string' && /^[a-zA-Z0-9_-]{43}$/.test(nonce) &&
-    Number.isInteger(port) && port >= 1024 && port <= 65535 &&
-    Number.isSafeInteger(userId) && userId > 0 &&
+const exactFields = (value,fields) => value && typeof value === 'object' && !Array.isArray(value) &&
+  Object.keys(value).length === fields.length && fields.every(key=>Object.hasOwn(value,key))
+
+function validActor({userId,login,queue,model}) {
+  return Number.isSafeInteger(userId) && userId > 0 &&
     typeof login === 'string' && /^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}$/.test(login) &&
     queues.includes(queue) && typeof model === 'string' && /^[a-zA-Z0-9._:/-]{1,100}$/.test(model) &&
+    (!mapQueues.includes(queue) || (/[a-z0-9]/i.test(model) && !/^(?:human|manual|person|your_model_id)$/i.test(model)))
+}
+
+function validPairRequest(value) {
+  if (!exactFields(value,pairFields) || !validActor(value)) return false
+  const {nonce,port,queue,type,id} = value
+  return typeof nonce === 'string' && /^[a-zA-Z0-9_-]{43}$/.test(nonce) &&
+    Number.isInteger(port) && port >= 1024 && port <= 65535 &&
     (type === '' || (['prove','checkstatement','checkproof'].includes(queue) &&
       ['computational','standard','research'].includes(type))) &&
-    typeof id === 'string' && (id === '' || (queue === 'mapreview'
-      ? /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) : uuid.test(id)))
+    typeof id === 'string' && (id === '' || uuid.test(id))
+}
+
+function validMapTarget({id,issue,digest}) {
+  return typeof id === 'string' && uuid.test(id) && Number.isSafeInteger(issue) && issue > 0 &&
+    typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)
 }
 
 function encode(bytes) {
@@ -93,26 +105,44 @@ function decode(value) {
   return bytes
 }
 
-// The signed input is domain-separated and binds the CLI nonce and every task parameter.
-// The CLI must also compare that nonce and the complete request against its pending pairing.
-const ticketMessage = value => encoder.encode('ProofAtlas:agent-pair:v1\0'+value)
+// A public map signature must never be accepted as a private pairing ticket.
+const pairDomain = 'ProofAtlas:agent-pair:v1\0'
+const mapDomain = 'ProofAtlas:map-attestation:v1\0'
 const signingKey = secret => crypto.subtle.importKey('raw',encoder.encode(secret),
   {name:'HMAC',hash:'SHA-256'},false,['sign','verify'])
 
-async function signTicket(secret,request) {
-  const payload = encode(encoder.encode(JSON.stringify({request,expiresAt:Date.now()+lifetime})))
-  const signature = await crypto.subtle.sign('HMAC',await signingKey(secret),ticketMessage(payload))
+async function sign(secret,domain,value) {
+  const payload = encode(encoder.encode(JSON.stringify(value)))
+  const signature = await crypto.subtle.sign('HMAC',await signingKey(secret),encoder.encode(domain+payload))
   return payload+'.'+encode(new Uint8Array(signature))
 }
 
+async function verifySigned(secret,domain,token) {
+  if (typeof token !== 'string' || !/^[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]{43}$/.test(token)) return
+  const [payload,signature] = token.split('.')
+  if (!await crypto.subtle.verify('HMAC',await signingKey(secret),decode(signature),encoder.encode(domain+payload))) return
+  return JSON.parse(new TextDecoder().decode(decode(payload)))
+}
+
 async function verifyTicket(secret,ticket) {
-  if (typeof ticket !== 'string' || !/^[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]{43}$/.test(ticket)) return
-  const [payload,signature] = ticket.split('.')
-  if (!await crypto.subtle.verify('HMAC',await signingKey(secret),decode(signature),ticketMessage(payload))) return
-  const {request,expiresAt} = JSON.parse(new TextDecoder().decode(decode(payload)))
+  const {request,expiresAt} = await verifySigned(secret,pairDomain,ticket) || {}
   const now = Date.now()
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now+lifetime || !validPairRequest(request)) return
   return {request,expiresAt}
+}
+
+async function attestMap(secret,mapKey,body,headers,error) {
+  if (!exactFields(body,['ticket','id','issue','digest']) || !validMapTarget(body)) return error(400,'invalid_request')
+  const {ticket,id,issue,digest} = body
+  const pairing = await verifyTicket(secret,ticket).catch(()=>null)
+  if (!pairing) return error(401,'invalid_ticket')
+  const {userId,login,model,queue,id:scope} = pairing.request
+  if (!mapQueues.includes(queue) || (scope && scope !== id)) return error(403,'scope_denied')
+  // GitHub checks the actual PR author, lease and atlas.json digest against this public record.
+  const payload = {userId,login,model,queue,id,issue,digest,issuedAt:Date.now()}
+  const attestation = await sign(mapKey,mapDomain,payload).catch(()=>null)
+  if (!attestation) return error(503,'signing_failed')
+  return Response.json({attestation},{headers})
 }
 
 export default {
@@ -125,10 +155,11 @@ export default {
     const error = (status,message) => Response.json({error:message},{status,headers})
     const url = new URL(request.url)
     const path = url.pathname
-    if (!['/exchange','/pair','/verify-pair'].includes(path) || url.search) return error(404,'not_found')
+    if (!['/exchange','/pair','/verify-pair','/attest-map','/verify-map'].includes(path) || url.search) return error(404,'not_found')
     const from = request.headers.get('Origin')
-    // Only the CLI can omit Origin when validating an already signed ticket.
-    if (from !== origin && !(path === '/verify-pair' && from === null)) return error(403,'origin_denied')
+    // The local agent and GitHub workflow send signed data without a browser Origin.
+    const signedRequest = ['/verify-pair','/attest-map','/verify-map'].includes(path)
+    if (from !== origin && !(signedRequest && from === null)) return error(403,'origin_denied')
     if (from === origin) headers.set('Access-Control-Allow-Origin',origin)
     if (request.method === 'OPTIONS') {
       if (request.headers.get('Access-Control-Request-Method') !== 'POST') return error(403,'method_denied')
@@ -150,7 +181,17 @@ export default {
       return exchange(body,env,headers,error)
     }
     if (!env?.GITHUB_CLIENT_SECRET) return error(503,'not_configured')
+    if ((path === '/attest-map' || path === '/verify-map') && !env.MAP_SIGNING_SECRET) return error(503,'map_not_configured')
+    if (path === '/attest-map') return attestMap(env.GITHUB_CLIENT_SECRET,env.MAP_SIGNING_SECRET,body,headers,error)
     if (Object.keys(body).length !== 1) return error(400,'invalid_request')
+    if (path === '/verify-map') {
+      const payload = await verifySigned(env.MAP_SIGNING_SECRET,mapDomain,body.attestation).catch(()=>null)
+      if (!exactFields(payload,attestationFields) || !validActor(payload) || !mapQueues.includes(payload.queue) ||
+          !validMapTarget(payload) || !Number.isSafeInteger(payload.issuedAt) || payload.issuedAt <= 0) {
+        return error(401,'invalid_attestation')
+      }
+      return Response.json(payload,{headers})
+    }
     if (path === '/verify-pair') {
       const payload = await verifyTicket(env.GITHUB_CLIENT_SECRET,body.ticket).catch(()=>null)
       if (!payload) return error(401,'invalid_ticket')
@@ -171,7 +212,7 @@ export default {
       if (user.type !== 'User' || user.id !== body.request.userId || user.login !== body.request.login) {
         return error(403,'account_mismatch')
       }
-      const ticket = await signTicket(env.GITHUB_CLIENT_SECRET,body.request)
+      const ticket = await sign(env.GITHUB_CLIENT_SECRET,pairDomain,{request:body.request,expiresAt:Date.now()+lifetime})
       return Response.json({ticket},{headers})
     } catch {
       return error(502,'github_error')

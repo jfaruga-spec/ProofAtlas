@@ -7,7 +7,7 @@ const member={type:'User',id:102,login:'member'}
 const before={repo,commit:'start',atlas:{nodes:[],categories:[],problems:[]}}
 const node={id:'12132073-c5da-4309-aaea-8fc13da6b11b',kind:'lemma',engine:'lean'}
 const draft={...before,atlas:{...before.atlas,nodes:[node]}}
-const tree=[{path:'atlas.json'},{path:'proofs/'+node.id+'.lean',content:'theorem t : True := by trivial'}]
+const tree=[{path:'proofs/'+node.id+'.lean',content:'theorem t : True := by trivial'}]
 
 function api(t,user,head='submission') {
   const calls=[]
@@ -34,27 +34,27 @@ test('matching a display name does not confer administrator access',async t=>{
   const account=await connectAccount(repo,'test')
   assert.equal(account.admin,false)
   assert.equal(immediateProof(before,draft,tree,account),false)
-  await assert.rejects(publish(before,tree,'test',true,{...owner,admin:true}),/Only the repository owner/)
+  await assert.rejects(publish(draft,tree,'test',true,{...owner,admin:true}),/Only the repository owner/)
   assert.ok(calls.every(call=>call.startsWith('GET ')))
 })
 test('proof-only submission by a member is always a proposal',async t=>{
   const calls=api(t,member)
-  assert.equal(needsProposal(tree.slice(1)),true)
-  const result=await publish(before,tree.slice(1),'test',false,member)
+  assert.equal(needsProposal(tree),true)
+  const result=await publish(draft,tree,'test',false,member)
   assert.equal(result.number,8)
   assert.equal(calls.at(-1),'POST /pulls')
 })
 test('a completed owner proof can go straight to formal verification with a pinned head',async t=>{
   const calls=api(t,owner)
   const account=await connectAccount(repo,'test')
-  assert.equal(immediateProof(before,draft,tree,account),true)
-  assert.equal(immediateProof(before,draft,[tree[0]],account),false)
+  assert.equal(immediateProof(draft,draft,tree,account),true)
+  assert.equal(immediateProof(before,draft,[{path:'atlas.json'},...tree],account),false)
   assert.equal(immediateProof(before,{atlas:{...draft.atlas,problems:[{}]}},tree,account),false)
-  assert.equal(await publish(before,tree,'test',true,account),'finished')
+  assert.equal(await publish(draft,tree,'test',true,account),'finished')
   assert.equal(calls.at(-1),'PUT /pulls/8/merge')
 })
 test('a changed head cannot inherit the owner action',async t=>{
   const calls=api(t,owner,'changed')
-  await assert.rejects(publish(before,tree,'test',true,owner),/revision changed/)
+  await assert.rejects(publish(draft,tree,'test',true,owner),/revision changed/)
   assert.equal(calls.at(-1),'POST /pulls')
 })

@@ -13,17 +13,17 @@ const loopback = '127.0.0.1';
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const lifetime = 2 * 60 * 60 * 1000;
 const pending = 10 * 60 * 1000;
-const validId = (queue, id) => typeof id === 'string' && (queue === 'mapreview'
-  ? /^[1-9]\d*$/.test(id) && positive(Number(id)) : /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id));
+const mapAgent = queue => ['creator','design','mapmaker'].includes(queue);
+const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
 
 function requireThat(ok, message) {
   if (!ok) throw new Error(message);
 }
 
-function run(binary, args) {
+function run(binary, args, ticket = '') {
   return spawnSync(binary, args, {
     cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, GH_REPO: 'jfaruga-spec/ProofAtlas', GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' },
+    env: { ...process.env, PROOFATLAS_PAIR_TICKET: ticket, GH_REPO: 'jfaruga-spec/ProofAtlas', GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' },
   });
 }
 
@@ -35,8 +35,8 @@ function account() {
   return { userId: id, login };
 }
 
-function delegate(args) {
-  const result = run(process.execPath, ['scripts/agent.mjs', ...args]);
+function delegate(args, ticket) {
+  const result = run(process.execPath, ['scripts/agent.mjs', ...args], ticket);
   requireThat(result.status === 0, result.stderr?.trim() || 'Agent command failed.');
   return JSON.parse(result.stdout);
 }
@@ -69,10 +69,11 @@ function options(argv) {
     args: argv, options: Object.fromEntries(['queue', 'model', 'type', 'id'].map(k => [k, { type: 'string' }])),
   });
   const typed = ['prove', 'checkstatement', 'checkproof'];
-  requireThat([...typed, 'creator', 'mapmaker', 'english', 'librarian', 'mapreview'].includes(queue), 'Choose a valid --queue.');
+  requireThat([...typed, 'creator', 'mapmaker', 'english', 'librarian', 'design', 'search', 'calculate'].includes(queue), 'Choose a valid --queue.');
   requireThat(/^[a-zA-Z0-9._:/-]{1,100}$/.test(model || ''), 'Supply --model MODEL.');
+  if (mapAgent(queue)) requireThat(!/^(human|manual|person|your_model_id)$/i.test(model) && /[a-z0-9]/i.test(model), 'Use the actual AI model ID to work on the map.');
   requireThat(!type || (typed.includes(queue) && ['computational', 'standard', 'research'].includes(type)), 'Invalid --type for this queue.');
-  requireThat(!id || validId(queue, id), 'Invalid --id.');
+  requireThat(!id || validId(id), 'Invalid --id.');
   return { queue, model, type, id };
 }
 
@@ -154,13 +155,14 @@ function pair(scope, { identify, session, print, fetcher, serverFactory = create
       try {
         let body = '';
         for await (const chunk of req) body += chunk;
-        const expires = await verify(JSON.parse(body).ticket, request, fetcher);
+        const {ticket} = JSON.parse(body);
+        const expires = await verify(ticket, request, fetcher);
         requireThat(isDeepStrictEqual(identity, identify()), 'GitHub account changed.');
         requireThat(!done && Date.now() < Math.min(deadline, expires), 'Approval expired.');
         const expiresAt = Math.min(expires, Date.now() + lifetime);
         session((current, save) => {
           free(current);
-          save({ ...identity, ...scope, expiresAt });
+          save({ ...identity, ...scope, expiresAt, ...(mapAgent(scope.queue) ? {ticket} : {}) });
         });
         done = true;
         clearTimeout(timer);
@@ -201,23 +203,23 @@ export async function connect([command, ...argv], deps = {}) {
     const { userId, login, expiresAt, issue, queue, model, type, id } = current;
     requireThat(positive(expiresAt) && expiresAt > Date.now(), 'Session expired. Run start again.');
     requireThat(isDeepStrictEqual({ userId, login }, identify()), 'GitHub account changed.');
-    if (command === 'status' && !issue) return current;
+    if (command === 'status' && !issue) return { userId, login, expiresAt, queue, model, type, id, claiming: !!current.claiming };
+    if (mapAgent(queue) && !['status','release'].includes(command)) requireThat(current.ticket, 'Pair an AI agent to work on the map.');
     if (command === 'next') {
       requireThat(!issue && !current.claiming, 'Only one reservation per session. Check your GitHub issues.');
       // A failed command may already have created a lease. Do not retry an uncertain reservation.
       save({ ...current, claiming: true });
-      const result = agent(['next', ...(id ? [id] : []), '--queue', queue, '--model', model, ...(type ? ['--type', type] : [])]);
+      const result = agent(['next', ...(id ? [id] : []), '--queue', queue, '--model', model, ...(type ? ['--type', type] : [])], current.ticket);
       if (result.available === 0 && !result.issue) save(current);
       else {
-        requireThat(positive(result.issue) && result.queue === queue && validId(queue, result.id) &&
+        requireThat(positive(result.issue) && result.queue === queue && validId(result.id) &&
           (!id || id === result.id) && (!type || result.taskType === type), 'Unexpected reservation. Check your GitHub issues.');
         save({ ...current, issue: result.issue, id: result.id });
       }
       return result;
     }
     requireThat(positive(issue), 'Run next first.');
-    requireThat(queue !== 'mapreview' || command !== 'submit', 'Send your recommendation to a maintainer.');
-    const result = agent([command, String(issue)]);
+    const result = agent([command, String(issue)], current.ticket);
     if (['submit', 'release'].includes(command)) save(null);
     return result;
   });

@@ -1,3 +1,4 @@
+import { readAssignments } from './assignments.mjs'
 import { buildSync } from 'esbuild'
 import { publishedChecks } from './history.mjs'
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, lstatSync } from 'node:fs'
@@ -195,6 +196,7 @@ writeFileSync('dist/.nojekyll', '')
 writeFileSync('dist/verification.json', JSON.stringify(report))
 const snapshot = JSON.stringify({
   repo, base, commit, atlas, sources, english, draftHashes, reviews, checks,
+  assignments:readAssignments(atlas),
   oauth: {
     clientId:process.env.PROOFATLAS_CLIENT_ID || '',
     exchange:process.env.PROOFATLAS_EXCHANGE || ''

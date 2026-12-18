@@ -1,18 +1,22 @@
-export function taskQueues(atlas, statusOf, ready, needsEnglish, drafts, reviews) {
+export function taskQueues(atlas, statusOf, ready, needsEnglish, drafts, assignments=[]) {
   const {problems,subproblems,nodes} = atlas
-  const organized = new Set()
-  for (const n of nodes) {
-    if (statusOf(n.id) !== 'verified') continue
-    for (const id of [...n.problemIds,...n.subproblemIds]) organized.add(id)
-    if (!n.problemIds.length && problems.length) organized.add(problems.find(p=>p.type!=='information')?.id)
+  const scopes = [...problems,...subproblems]
+  const scopeById = new Map(scopes.map(p=>[p.id,p]))
+  const ids = p => ({problemIds:[p.problemId || p.id],subproblemIds:p.problemId?[p.id]:[]})
+  const scoped = (p,statement) => ({...ids(p),id:p.id,title:p.name,
+    kind:p.problemId?'subproblem':'problem',dependencies:[],statement})
+  const proofs = scopes.filter(p=>p.type!=='information')
+  const creator = proofs.map(p=>scoped(p,'Propose a new path and supporting lemmas.'))
+  const design = proofs.map(p=>scoped(p,'Create a Prove, Search or Calculate task for a Contributor.'))
+  const mapmaker = scopes.map(p=>scoped(p,'Organize circles, information and accepted proof connections.'))
+  const tasks = {prove:nodes.filter(ready),search:[],calculate:[],english:nodes.filter(needsEnglish),
+    librarian:drafts,creator,design,mapmaker}
+  for (const assignment of assignments) {
+    const group = scopeById.get(assignment.scopeId)
+    if (!group || group.type==='information' || assignment.answer || !['search','calculate'].includes(assignment.queue)) continue
+    tasks[assignment.queue].push({...assignment,...ids(group),kind:assignment.queue,dependencies:[]})
   }
-  const creator = [...problems,...subproblems].filter(p=>p.type!=='information').map(p => ({
-    id:p.id,title:p.name,kind:p.problemId?'subproblem':'problem',dependencies:[],
-    problemIds:[p.problemId || p.id],subproblemIds:p.problemId?[p.id]:[],
-    statement:'Propose a new path and supporting lemmas.'
-  }))
-  const mapmaker = creator.filter(p=>organized.has(p.id)).map(p=>({...p,statement:'Organize verified nodes and connections.'}))
-  return {prove:nodes.filter(ready),english:nodes.filter(needsEnglish),librarian:drafts,mapreview:reviews,creator,mapmaker}
+  return tasks
 }
 
 export function mapEdits(before,after) {

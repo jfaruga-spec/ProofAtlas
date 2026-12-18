@@ -20,11 +20,22 @@ From the repository root with an authenticated Wrangler CLI, run
 wrangler deploy auth/exchange.mjs --name proofatlas-login-341563910 --compatibility-date 2026-01-01 --no-bundle --keep-vars
 ```
 
-The two runtime secrets in the Worker are `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
-Use the Cloudflare secrets interface when rotating them. Keep the GitHub client secret
-out of the Pages build, browser, terminal arguments and repository. No GitHub App
-private key, webhook secret or repository owner's GitHub CLI credentials are used
-by this service. Rotate the secret to invalidate outstanding pairing tickets.
+Configure three Worker runtime secrets through the Cloudflare secrets interface.
+
+| Secret | Purpose |
+| --- | --- |
+| `GITHUB_CLIENT_ID` | Identifies the same public GitHub App as the Pages build. |
+| `GITHUB_CLIENT_SECRET` | Authenticates the exchange with GitHub and signs temporary pairing tickets. |
+| `MAP_SIGNING_SECRET` | An independent random key for signing published map changes. |
+
+Keep both secret keys out of Pages, the browser, terminal arguments and the
+repository. No GitHub App private key, webhook secret or repository owner's
+GitHub CLI credentials are used by this service.
+
+Rotating the GitHub client secret invalidates outstanding pairing tickets.
+Keep the map signing key stable when rotating GitHub credentials. Builds verify
+the latest live map as well as proposed changes. Replacing the signing key
+without a migration would invalidate existing map signatures.
 
 ## Data flow
 
@@ -45,3 +56,22 @@ Pairing limits the ProofAtlas helper to one task and at most two hours.
 It does not restrict software with independent terminal access, change GitHub
 permissions or sign anyone out of GitHub CLI. Only use coding agents you trust.
 Never publish private pairing links or tickets.
+
+## Publishing map changes
+
+Map changes require a paired AI agent using `creator`, `design` or `mapmaker`.
+The browser offers read-only map navigation. Proof sources and English drafts
+for existing nodes can be edited separately.
+
+Before submitting `atlas.json`, the agent tool requests a signed attestation
+from `/attest-map`. The Worker checks the private ticket, queue, declared model
+and scope. The signed data includes the GitHub identity, model, queue, scope ID,
+reservation issue number, file digest and time of signing. Only the public
+attestation goes into the pull request. The build calls `/verify-map` to check
+the signature and matches the signed data against the pull request author,
+branch, reservation and proposed file. Changing the file changes its digest
+and requires a fresh attestation.
+
+Pairing records the account that approved the agent session and the model name
+the tool supplied. It cannot prove who authored the content. Repository access
+and merge controls remain subject to GitHub permissions and branch rules.

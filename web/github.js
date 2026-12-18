@@ -57,26 +57,18 @@ export function needsProposal(tree) {
   return tree.some(entry=>entry.path==='atlas.json' || proofFile.test(entry.path))
 }
 
-// Only an owner's own proof additions can use the immediate path. Existing
-// map placements, statements, memberships and other files stay under review.
+// The owner's exemption applies only to proof sources for published nodes.
 export function immediateProof(previous,draft,tree,account) {
-  if (!account?.admin) return false
-  const files = tree.filter(entry=>proofFile.test(entry.path))
-  if (!files.length || files.some(entry=>!entry.content?.trim()) ||
-      tree.some(entry=>entry.path!=='atlas.json' && !proofFile.test(entry.path))) return false
-  const {nodes,categories,...rest} = draft.atlas
-  const {nodes:old,categories:prior,...before} = previous.atlas
-  const same = (a,b)=>JSON.stringify(a)===JSON.stringify(b)
-  if (!same(rest,before) || !same(nodes.slice(0,old.length),old) || !same(categories.slice(0,prior.length),prior)) return false
-  const additions = nodes.slice(old.length)
-  return additions.every(n=>files.some(f=>f.path===sourcePath(n))) &&
-    categories.slice(prior.length).every(c=>additions.some(n=>n.categoryId===c.id))
+  if (!account?.admin || !tree.length || JSON.stringify(previous.atlas)!==JSON.stringify(draft.atlas)) return false
+  const sources = new Set(previous.atlas.nodes.filter(n=>n.kind!=='definition').map(sourcePath))
+  return tree.every(entry=>proofFile.test(entry.path) && sources.has(entry.path) && entry.content?.trim())
 }
 
 // Retain the branch if creating the PR fails and the user retries in the same tab.
 const submittedBranches = new Map()
 
 export async function publish(previous, tree, token, immediate = false, account) {
+  if (tree.some(file=>file.path==='atlas.json')) throw Error('Only a paired AI agent can change the map.')
   if (immediate) {
     const current = await connectAccount(previous.repo,token)
     if (!current.admin || current.id!==account?.id) throw Error('Only the repository owner can publish an admin proof.')
@@ -96,16 +88,15 @@ export async function publish(previous, tree, token, immediate = false, account)
   if (head.object.sha !== previous.commit) throw Error('The main branch has changed. Download your draft, then reload the latest map before publishing.')
   const base = await api('git/commits/'+previous.commit)
   const created = await api('git/trees','POST',{base_tree:base.tree.sha, tree})
-  const commit = await api('git/commits','POST',{message:'Update the ProofAtlas map and contributions',parents:[previous.commit],tree:created.sha})
+  const commit = await api('git/commits','POST',{message:'Update ProofAtlas contributions',parents:[previous.commit],tree:created.sha})
   if (needsProposal(tree)) {
     const proofs = tree.filter(entry=>proofFile.test(entry.path))
-    const map = tree.some(entry=>entry.path==='atlas.json')
-    const one = proofs.length===1 && !map ? proofs[0].path.match(proofFile)[1] : null
+    const one = proofs.length===1 ? proofs[0].path.match(proofFile)[1] : null
     const key = (account?.id || '') + '/' + previous.repo + '/' + previous.commit + '/' + created.sha
     let pending = submittedBranches.get(key)
     let review
     if (!pending) {
-      const branch = (one ? 'proofatlas/prove/'+one+'-' : 'proofatlas/map-edit/') + crypto.randomUUID()
+      const branch = (one ? 'proofatlas/prove/'+one+'-' : 'proofatlas/sources/') + crypto.randomUUID()
       await api('git/refs','POST',{ref:'refs/heads/' + branch,sha:commit.sha})
       pending = {branch,sha:commit.sha}
       submittedBranches.set(key,pending)
@@ -114,10 +105,10 @@ export async function publish(previous, tree, token, immediate = false, account)
       review = pulls[0]
     }
     review ??= await api('pulls','POST',{
-      title:immediate?'Publish an admin proof':map?'Review ProofAtlas map edits':'Review formal proof',
+      title:immediate?'Publish an admin proof':'Review formal proof',
       base:'main',head:pending.branch,
       body:immediate?'Admin proof submitted by the repository owner. Formal verification still applies.':
-        !map?'Formal source for independent verification in ProofAtlas.':'Map changes submitted from ProofAtlas. A Librarian should inspect the complete diff, including any associated proof files, before approving this revision. Close without merging to reject.'
+        'Formal source for independent verification in ProofAtlas.'
     })
     if (immediate) {
       if (review.user?.id!==account.id || review.head?.sha!==pending.sha) throw Error('The proof author or revision changed. Review the pull request on GitHub.')
@@ -144,28 +135,17 @@ async function* pages(repo,path) {
   }
 }
 
-export function reviewTask(pr) {
-  return {id:String(pr.number),kind:'revision',title:'#'+pr.number+' · '+pr.title,
-    statement:'Review map edits by @'+pr.user.login,dependencies:[],problemIds:[]}
-}
-
 export async function reservations(repo) {
   const active = new Map()
-  const reviews = []
   for await (const row of pages(repo,'issues?state=open')) {
     if (row.pull_request || !/^ProofAtlas reservation\r?\n/.test(row.body)) continue
-    const match = row.title.match(/^ProofAtlas lease (prove|checkstatement|checkproof|english|librarian|creator|mapmaker|mapreview) ([\da-f-]+)$/i)
+    const match = row.title.match(/^ProofAtlas lease (prove|checkstatement|checkproof|english|librarian|creator|mapmaker|design|search|calculate) ([\da-f-]+)$/i)
     if (match && Date.parse(row.created_at)+7200000 > Date.now()) active.set(match[1]+'/'+match[2],'Reserved')
   }
   for await (const row of pages(repo,'pulls?state=open')) {
     if (row.base.ref !== 'main') continue
-    const key = row.head.ref.match(/^proofatlas\/((prove|checkstatement|checkproof|english|librarian|creator|mapmaker)\/[\da-f-]{36})-[\w.-]+$/i)?.[1]
+    const key = row.head.ref.match(/^proofatlas\/((prove|checkstatement|checkproof|english|librarian|creator|mapmaker|design|search|calculate)\/[\da-f-]{36})-[\w.-]+$/i)?.[1]
     if (key) active.set(key,'In review')
-    for await (const file of pages(repo,'pulls/'+row.number+'/files')) {
-      if (file.filename !== 'atlas.json' && file.previous_filename !== 'atlas.json') continue
-      reviews.push(reviewTask(row))
-      break
-    }
   }
-  return {active,reviews}
+  return {active}
 }

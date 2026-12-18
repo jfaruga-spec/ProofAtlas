@@ -71,7 +71,8 @@ export function pairing(hash,roles) {
       typeof model!=='string' || !/^[a-z\d._:/-]{1,100}$/i.test(model) || typeof queue!=='string' || !Object.hasOwn(roles,queue) ||
       (type && !['prove','checkstatement','checkproof'].includes(queue)) ||
       !['','computational','standard','research'].includes(type) || typeof id!=='string' ||
-      (id && !(queue==='mapreview'?/^[1-9]\d*$/:/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i).test(id))) return null
+      (['creator','design','mapmaker'].includes(queue) && /^(human|manual|person|your_model_id)$/i.test(model)) ||
+      (id && !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id))) return null
     return {nonce,port,userId,login,model,queue,type,id}
   } catch { return null }
 }

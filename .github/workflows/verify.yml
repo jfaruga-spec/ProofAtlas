@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 permissions:
@@ -30,7 +31,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      - name: Test accounts, review gates and map behavior
+      - name: Test accounts, task queues and agent authorization
         run: node --test tests/*.test.mjs
 
       - name: Install Endash
@@ -63,7 +64,7 @@ jobs:
       - name: Install the pinned site bundler
         run: npm ci --ignore-scripts --include=dev
 
-      - name: Build the site with fresh results
+      - name: Verify map signature and build the site
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PROOFATLAS_CLIENT_ID: ${{ vars.PROOFATLAS_CLIENT_ID }}

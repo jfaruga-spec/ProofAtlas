@@ -1,3 +1,4 @@
+import { verifyMapChange } from './agent-map.mjs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -88,11 +89,20 @@ export async function publishedChecks(repo,commit,atlas,hashes,results) {
   const history = lines('rev-list','--first-parent','--reverse',head,'--','atlas.json','proofs','checks')
   const events = history.map(sha=>eventAt(sha))
   if (pr) events.push(eventAt(commit,pr))
-  if (!events.some(event=>event.decision || event.sources.length || event.nodes?.length)) return {}
+  // The initial seven problems predate paired agents. Every subsequent live
+  // version must be tied to the exact bytes signed for its GitHub reservation.
+  const baseline = 'feef73f2b0712aa9caaeaa1b3260b661c5e19bf9'
+  const latestMap = events.findLast(event=>event.nodes)
+  const verifyMap = latestMap && latestMap.sha!==baseline
+  if (!verifyMap && !events.some(event=>event.decision || event.sources.length || event.nodes?.length)) return {}
   const [pulls,issues] = await Promise.all([
     pages(repo,'pulls?state=closed&base=main',GITHUB_TOKEN),
     pages(repo,'issues?state=all',GITHUB_TOKEN)
   ])
+  if (verifyMap) {
+    const proposal = latestMap.pr || pulls.find(p=>p.merged_at && p.merge_commit_sha===latestMap.sha)
+    await verifyMapChange({pr:proposal,issues,content:git('show',latestMap.sha+':atlas.json'),fileCount:latestMap.fileCount})
+  }
   const ledger = replay(ownerId,events,pulls,issues)
   return ledger.snapshot(atlas,hashes,results)
 }

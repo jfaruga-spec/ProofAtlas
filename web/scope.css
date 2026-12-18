@@ -50,7 +50,6 @@ a.open-problem{text-decoration:none;font-weight:550}
 #draftBar{background:#fff5be;border:1px solid #e6d681;border-radius:11px;justify-content:space-between;padding:10px 16px;margin-top:12px;font-size:.9rem}
 #draftBar button{min-height:34px;background:#20211f;color:white;border:0}
 #problemMembers{display:grid;gap:15px}
-#editMap[aria-pressed=true],#miniEdit[aria-pressed=true]{background:var(--yellow);border-color:#e4c121;color:#171910}
 
 /* One outline per group. Only solid dots represent verified proofs. */
 #canvas,.mini-map{background:radial-gradient(ellipse at 45% 45%,#11161d 0%,#090c11 75%);color:#edece8;border-color:#1d252e}
@@ -136,7 +135,6 @@ button.satellite:active{transform:translate(-50%,-50%)}
   .scope-head span{display:none}
   .map .legend{font-size:.73rem}
   .map .toolbar>button{padding:0 10px;font-size:.82rem}
-  .map #editMap svg{display:none}
   .region>span{font-size:.57rem;letter-spacing:.07em;padding:3px;line-height:1.25;width:106px}
   .region>span small{display:none}
 }

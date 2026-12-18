@@ -75,7 +75,7 @@ export function mountMini(container, {
     motif.setAttribute('aria-hidden', 'true')
     motif.innerHTML = '<i></i><i></i><i></i>'
     const add = element(empty, 'button', 'mini-add')
-    add.innerHTML = icon('plus') + 'Add subcircle'
+    add.innerHTML = icon('agent') + 'Invite Map Maker'
     add.onclick = () => addSubproblem()
     return () => root.remove()
   }

@@ -155,14 +155,12 @@ test('one approved lease only, close after success, disconnect never mutates Git
   }
 });
 
-test('uncertain reservation blocks retries, map review cannot merge or submit', async () => {
+test('uncertain reservation blocks retries and unsupported decisions', async () => {
   const deps = mock();
   deps.saved = { ...scope, ...identity, expiresAt: Date.now() + 60000 };
   deps.agent = () => ({ issue: 25, queue: 'prove', taskType: 'standard', id });
   await assert.rejects(connect(['next'], deps), /Unexpected reservation/);
   await assert.rejects(connect(['next'], deps), /Only one/);
-  deps.saved = { ...deps.saved, queue: 'mapreview', id: '32', issue: 70, type: '' };
-  await assert.rejects(connect(['submit'], deps), /maintainer/);
   await assert.rejects(connect(['review', '--decision', 'approve'], deps), /Use start/);
 });
 
@@ -189,4 +187,22 @@ test('a real loopback listener accepts the signed scope once and closes', async 
   assert.equal((await ready).connected, true);
   await assert.rejects(fetch(endpoint));
   assert.deepEqual(deps.calls, []);
+});
+test('pairing secrets pass only to the scoped agent process and never appear in status',async()=>{
+  for (const queue of ['creator','design','mapmaker']) {
+    const deps = mock();
+    deps.saved={ ...scope, ...identity, queue, type:'', expiresAt:Date.now()+60000 };
+    await assert.rejects(connect(['next'],deps),/Pair an AI/);
+    deps.saved.ticket=ticket;
+    assert.equal('ticket' in await connect(['status'],deps),false);
+    deps.agent=(args,secret)=>{
+      assert.equal(secret,ticket);
+      assert.ok(!JSON.stringify(args).includes(ticket));
+      return {issue:82,queue,id};
+    };
+    await connect(['next'],deps);
+    await connect(['submit'],deps);
+    assert.equal(deps.saved,null);
+    await assert.rejects(connect(['start','--queue',queue,'--model','human'],deps),/model ID/);
+  }
 });

@@ -34,7 +34,9 @@ test('information is excluded from proof work, the same verified node can occur 
     nodes:[{id:'n',problemIds:['p'],subproblemIds:['s']}]
   }
   const queues = taskQueues(atlas,()=> 'verified',()=>false,()=>true,[],[])
-  for (const q of ['creator','mapmaker']) assert.deepEqual(queues[q].map(t=>t.id),['p','s'])
+  for (const q of ['creator','design']) assert.deepEqual(queues[q].map(t=>t.id),['p','s'])
+  assert.deepEqual(queues.mapmaker.map(t=>t.id),['p','notes','s','links'])
+  assert.ok(!('mapreview' in queues))
   assert.deepEqual(queues.english.map(t=>t.id),['n'])
 })
 
@@ -50,43 +52,36 @@ function mock(t,reply) {
   })
   return calls
 }
-const pr = {number:51,title:'Layout',user:{login:'example'},base:{ref:'main'},head:{ref:'feature'}}
-const common = {
-  'GET git/ref/heads/main':{object:{sha:base.commit}},
-  'GET git/commits/mainsha':{tree:{sha:'root'}},
-  'POST git/trees':{sha:'updated'},'POST git/commits':{sha:'proposal'}
-}
-test('a map draft including other files creates one proposal and never writes main',async t=>{
-  const calls = mock(t,(route,body)=>{
-    if (route==='POST git/refs') {
-      assert.match(body.ref,/^refs\/heads\/proofatlas\/map-edit\//)
-      return {}
-    }
-    if (route==='POST pulls') {
-      assert.equal(body.base,'main')
-      return pr
-    }
-    return common[route]
-  })
-  const response = await publish(base,[{path:'proofs/example.md'},{path:'atlas.json'}],'test')
-  assert.equal(response.number,51)
-  assert.deepEqual(calls.slice(-2),['POST git/refs','POST pulls'])
+
+test('even an admin cannot publish browser map edits, including mixed or old drafts', async t=>{
+  const calls = mock(t,()=>null)
+  for(const immediate of [false,true]) {
+    await assert.rejects(publish(base,[{path:'proofs/example.md'},{path:'atlas.json'}],'test',immediate,{admin:true}),/paired AI agent/)
+  }
+  assert.deepEqual(calls,[])
 })
 
-test('stale map edits stop before any writes',async t=>{
-  const calls = mock(t,()=>({object:{sha:'newer'}}))
-  await assert.rejects(publish(base,[{path:'atlas.json'}],'test'),/main branch has changed/)
-  assert.deepEqual(calls,['GET git/ref/heads/main'])
-})
-
-test('only open map PRs for main appear in the Librarian queue',async t=>{
-  mock(t,route=>({
-    'GET issues':[{title:'ProofAtlas lease mapreview 51',body:'ProofAtlas reservation\n',created_at:new Date().toISOString()}],
-    'GET pulls':[pr,{...pr,number:52},{...pr,number:53,base:{ref:'other'}}],
-    'GET pulls/51/files':[{filename:'atlas.json'}],
-    'GET pulls/52/files':[{filename:'skill.md'}]
+test('open leases and pull requests update the new task queues without fetching map reviews',async t=>{
+  const id='00000000-0000-0000-0000-000000000001'
+  const calls=mock(t,route=>({
+    'GET issues':['search','calculate','design'].map(queue=>({title:'ProofAtlas lease '+queue+' '+id,body:'ProofAtlas reservation\n',created_at:new Date().toISOString()})),
+    'GET pulls':[{base:{ref:'main'},head:{ref:'proofatlas/design/'+id+'-8'}}]
   })[route])
-  const {active,reviews} = await reservations(base.repo)
-  assert.deepEqual(reviews.map(item=>item.id),['51'])
-  assert.equal(active.get('mapreview/51'),'Reserved')
+  const {active} = await reservations(base.repo)
+  assert.equal(active.get('search/'+id),'Reserved')
+  assert.equal(active.get('calculate/'+id),'Reserved')
+  assert.equal(active.get('design/'+id),'In review')
+  assert.deepEqual(calls,['GET issues','GET pulls'])
+})
+
+test('Contributor assignments respect scopes and remove answered tasks',()=>{
+  const atlas={problems:[{id:'p'}],subproblems:[{id:'s',problemId:'p'}],nodes:[]}
+  const tasks=taskQueues(atlas,()=>'',()=>false,()=>false,[],[
+    {id:'a',scopeId:'p',queue:'search'},{id:'b',scopeId:'s',queue:'calculate'},
+    {id:'c',scopeId:'s',queue:'search',answer:'Found'}])
+  assert.deepEqual(tasks.search.map(t=>t.id),['a'])
+  assert.deepEqual(tasks.calculate.map(t=>t.id),['b'])
+  assert.deepEqual(tasks.calculate[0].problemIds,['p'])
+  assert.deepEqual(tasks.calculate[0].subproblemIds,['s'])
+  assert.equal(tasks.prove.length,0)
 })
