@@ -16,7 +16,7 @@ const repo = { name: 'test', full_name: 'agent/test', has_issues: true,
 
 // Exercise the real CLI dispatch and reservation paths without a GitHub login,
 // a filesystem checkout, real signatures or network requests.
-async function fixture(t, { staleLists = false } = {}) {
+async function fixture(t, { staleLists = false, visibleIssues = rows => rows } = {}) {
   const local = new Map(), files = new Map(), issues = [], prs = [], uploads = [];
   const save = (path, value) => local.set(path, Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)));
   const publish = (path, data) => {
@@ -43,7 +43,7 @@ async function fixture(t, { staleLists = false } = {}) {
     }
     if (url.startsWith('git/matching-refs/heads/')) return [];
     if (url === 'git/refs') return {};
-    if (url.startsWith('issues?')) return [staleLists ? [] : issues.filter(i => i.state === 'open')];
+    if (url.startsWith('issues?')) return [staleLists ? [] : visibleIssues(issues.filter(i => i.state === 'open'))];
     if (url === 'issues' && method === 'POST') {
       const issue = { ...data, user, created_at: new Date().toISOString(), number: issues.length + 1, state: 'open' };
       issues.push(issue);
@@ -76,7 +76,7 @@ async function fixture(t, { staleLists = false } = {}) {
       : api(args[3], args[5], opts.input && JSON.parse(opts.input));
     return { status: 0, stdout: JSON.stringify(result), stderr: '' };
   });
-  const directories = new Set(['.']);
+  const directories = new Set(['.', 'assignments']);
   t.mock.method(fs, 'mkdirSync', path => directories.add(path));
   t.mock.method(fs, 'lstatSync', path => ({ isDirectory: () => directories.has(path), isFile: () => local.has(path) }));
   t.mock.method(fs, 'existsSync', path => local.has(path) || directories.has(path));
@@ -106,6 +106,46 @@ async function fixture(t, { staleLists = false } = {}) {
   const submit = lease => run(['submit', String(lease.issue)]);
   return { run, next, check, submit, local, publish, save, prs, uploads, issues };
 }
+
+async function searchFixture(t, options) {
+  const { next, publish, issues } = await fixture(t, options);
+  const id = randomUUID();
+  publish('assignments/' + id + '.json', {
+    id, scopeId: root.id, queue: 'search', title: 'Search', statement: 'Find a reference.',
+  });
+  return { id, reserve: () => next('search', id), issues };
+}
+
+test('Search retries stale listings without creating a second reservation', async t => {
+  let polls = 0;
+  const { reserve, issues } = await searchFixture(t, {
+    visibleIssues: rows => rows.length && ++polls === 1 ? [] : rows,
+  });
+  const lease = await reserve();
+  assert.equal(lease.issue, 1);
+  assert.equal(polls, 2);
+  assert.deepEqual(issues.map(issue => issue.state), ['open']);
+  await assert.rejects(reserve(), /unavailable/);
+  assert.equal(issues.length, 1);
+});
+
+test('Search still gives priority to the earlier reservation after a delayed listing', async t => {
+  let polls = 0;
+  const { id, reserve, issues } = await searchFixture(t, {
+    visibleIssues: rows => ++polls <= 2 ? [] : rows,
+  });
+  issues.push({ number: 1, title: 'ProofAtlas lease search ' + id, state: 'open',
+    body: 'ProofAtlas reservation\n', user: { id: 33 }, created_at: new Date().toISOString() });
+  await assert.rejects(reserve(), /earlier reservation/);
+  assert.deepEqual(issues.map(issue => issue.state), ['open', 'closed']);
+});
+
+test('A missing listing times out without granting an exclusive Search lease', async t => {
+  const { reserve, issues } = await searchFixture(t, { staleLists: true });
+  t.mock.method(globalThis, 'setTimeout', callback => queueMicrotask(callback));
+  await assert.rejects(reserve(), /confirm reservation/);
+  assert.deepEqual(issues.map(issue => issue.state), ['closed']);
+});
 
 test('Design accepts multiple reservations and open PRs for the same scope', async t => {
   const { run, next, check, submit, save, prs, uploads, issues } = await fixture(t);

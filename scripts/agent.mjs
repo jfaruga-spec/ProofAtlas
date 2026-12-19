@@ -332,6 +332,24 @@ function activeDesign(issue, task, user) {
     issue.body.split(/\r?\n/).includes('Target: ' + task.fingerprint);
 }
 
+// GitHub can acknowledge a new issue before it appears in the list. Retry
+// only the read. A missing entry or a later issue cannot establish priority.
+async function confirmExclusiveLease(base, key, issue) {
+  let earlier;
+  for (const delay of [0, 500, 1000, 2000, 4000, 8000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    const winner = activeLeases(base).get(key);
+    if (winner?.number === issue.number) return;
+    if (winner && winner.number < issue.number) {
+      earlier = winner.number;
+      break;
+    }
+  }
+  api(base + '/issues/' + issue.number, 'PATCH', { state: 'closed' });
+  if (earlier) throw new Error('Task unavailable. An earlier reservation #' + earlier + ' has priority.');
+  throw new Error('Could not confirm reservation #' + issue.number + ' in the GitHub issues list. It was closed. Try again later.');
+}
+
 function receipt(issue) {
   const [queue, id] = leaseId(issue).split('/');
   return { issue: issue.number, url: issue.html_url, queue, id, expires: new Date(expiry(issue)).toISOString() };
@@ -389,12 +407,7 @@ async function claim(session, board, id, model) {
     body: ['ProofAtlas reservation', 'Model: ' + model, 'Target: ' + fingerprint,
       assignment, 'Expires two hours after creation.'].join('\n'),
   });
-  // The Issues list may lag behind the creation response. A design
-  // reservation has no competing winner and can use that response directly.
-  if (queue !== 'design' && activeLeases(session.base).get(key)?.number !== issue.number) {
-    api(session.base + '/issues/' + issue.number, 'PATCH', { state: 'closed' });
-    throw new Error('Reservation unavailable. Run tasks and select another proof.');
-  }
+  if (queue !== 'design') await confirmExclusiveLease(session.base, key, issue);
   const verifiedIds = queue === 'mapmaker' ? [...board.verified.keys()] : undefined;
   const reserved = queue === 'design' ? designTask(task, issue, board.paths) : task;
   return { ...reserved, ...receipt(issue), verifiedIds };
