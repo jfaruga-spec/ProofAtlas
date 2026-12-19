@@ -1,0 +1,7 @@
+{
+  "id": "4c46d44f-c6ea-8862-ac0d-061a23224a31",
+  "scopeId": "928da90c-3641-4102-a6d7-fa9b1aae4878",
+  "queue": "search",
+  "title": "Which Hodge classes on a K3 self-product lie beyond the diagonal and divisor products?",
+  "statement": "Let S be a smooth projective complex K3 surface and let T(S) be the orthogonal complement of NS(S) ⊗ Q in H²(S, Q) for the cup product. In the space of rational (2,2)-classes on S × S, take the quotient by the span of the diagonal, the two point fibers S × {p} and {p} × S, and all products D × E of divisors on S. How does the dimension of this quotient change when the ring of rational Hodge endomorphisms of T(S) is Q versus a real quadratic field?\n\nWrite a short research note with a two-row comparison table. Explain the dimension count using the Künneth decomposition and the action of correspondences on T(S). For each case, state what the literature establishes about algebraic cycles representing the remaining classes. Distinguish results about Hodge isometries from results about arbitrary Hodge endomorphisms. Cite primary sources with theorem or section numbers, hypotheses and stable links. If a step is unsupported, identify the precise missing statement without assuming it is open."
+}
