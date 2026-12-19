@@ -194,8 +194,10 @@ for (const file of ['join.txt','skill.md']) {
 }
 writeFileSync('dist/.nojekyll', '')
 writeFileSync('dist/verification.json', JSON.stringify(report))
+const builtAt = Date.now()
+writeFileSync('dist/version.json', JSON.stringify({commit,builtAt}))
 const snapshot = JSON.stringify({
-  repo, base, commit, atlas, sources, english, draftHashes, reviews, checks,
+  repo, base, commit, builtAt, atlas, sources, english, draftHashes, reviews, checks,
   assignments:readAssignments(atlas),
   oauth: {
     clientId:process.env.PROOFATLAS_CLIENT_ID || '',

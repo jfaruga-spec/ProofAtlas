@@ -1,6 +1,7 @@
 import { settings, beginLogin, receiveLogin, redeem, pairing, authorizeComputer } from './oauth.js'
 import { mountMini, localMap } from './mini.js'
-import { taskQueues, mapEdits } from './tasks.js'
+import { taskQueues, mapEdits, publishedReports, filterReports } from './tasks.js'
+import { renderResearch } from './research.js'
 import { icon, orbit } from './art.js'
 import { translateLean, translateEndash } from './english.js'
 import { arrange } from './layout.js'
@@ -58,11 +59,12 @@ let refreshed = 0
 let refreshing
 let scopeId
 let unmount
-const scoped = () => view === 'problem' || view === 'subproblem'
+const scoped = () => view === 'problem' || view === 'subproblem' || view === 'report'
+const reports = () => publishedReports(latest.atlas,latest.assignments)
 const localEdits = () => mapEdits(original.atlas,state.atlas)
 function queues() {
   const drafts = books().filter(n => !state.reviews[n.id])
-  const tasks = taskQueues(state.atlas,statusOf,ready,needsEnglish,drafts,state.assignments)
+  const tasks = taskQueues(state.atlas,statusOf,ready,needsEnglish,drafts,latest.assignments)
   for (const lane of checkerLanes) tasks[lane] = state.atlas.nodes.filter(n=>checkLane(n)===lane && !cannotCheck(n))
   return tasks
 }
@@ -220,7 +222,7 @@ function showPairing() {
   }
   const {login,userId,model,queue:lane,type,id} = request
   const mismatch = account && (account.id!==userId || account.login!==login)
-  const target = id && (node(id)?.title || child(id)?.name || problem(id)?.name || state.assignments.find(item=>item.id===id)?.title || id)
+  const target = id && (node(id)?.title || child(id)?.name || problem(id)?.name || latest.assignments.find(item=>item.id===id)?.title || id)
   show('Connect computer',`
     <p>Authorize <strong>${esc(model)}</strong> on this computer to work as <strong>@${esc(login)}</strong> on ${esc(latest.repo)}.</p>
     <div class="notice"><strong>${esc(roleNames[roleFor(lane)])} · ${esc(roles[lane].tab)}</strong>${type?' · '+esc(cap(type)):''}<br>${target?esc(target):'Next available task'}</div>
@@ -337,7 +339,7 @@ const memberships = n => (n.problemIds || []).map(id => problem(id)?.name).filte
 const child = id => state.atlas.subproblems.find(p=>p.id === id)
 const childrenOf = p => state.atlas.subproblems.filter(sub=>sub.problemId === p.id)
 const childNodes = sub => state.atlas.nodes.filter(n=>n.subproblemIds.includes(sub.id))
-const isPublished = n => briefLane(n.kind) ? original.assignments.some(a=>a.id===n.id && !a.answer)
+const isPublished = n => briefLane(n.kind) ? latest.assignments.some(a=>a.id===n.id && !a.answer)
   : ['problem','subproblem'].includes(n.kind)
   ? original.atlas[n.kind+'s'].some(p => p.id === n.id && p.name === n.title) && !pendingCommit
   : original.atlas.nodes.some(old => old.id === n.id && old.title===n.title && old.statement === n.statement && old.engine === n.engine && old.kind === n.kind && proofType(old) === proofType(n) && old.dependencies.join() === n.dependencies.join()) && original.sources[n.id] === state.sources[n.id] && original.english[n.id] === state.english[n.id] && !pendingCommit
@@ -382,7 +384,8 @@ function problemNodes(p) {
 
 const isInfo = group => group?.type === 'information'
 const circleLink = group => '#'+(group.problemId?'subproblem':'problem')+'/'+group.id
-const currentScope = () => view==='problem'?problem(scopeId):child(scopeId)
+const currentScope = () => view==='report' ? reports().find(item=>item.id===scopeId) :
+  view==='problem'?problem(scopeId):child(scopeId)
 function scopedAgent(group,lane) {
   const task = queues()[lane].find(item=>item.id===group.id)
   if (!task || !isPublished(task)) return toast('This scope is unavailable. Refresh the map and try again.')
@@ -415,6 +418,7 @@ function scopeTasks() {
 function renderScope() {
   const container = $('#scope')
   const group = currentScope()
+  if (view==='report') return renderReport(container,group)
   if (!group) {
     container.innerHTML = '<div class="crumb"><a href="#problems">← Problems</a></div><h2>This circle is unavailable.</h2>'
     return
@@ -447,6 +451,7 @@ function renderScope() {
           <div id="mini"></div>
         </section>`}
       <div class="scope-sidebar">
+        ${reportList(filterReports(reports(),{problemId:group.id}),true)}
         ${sub?'':`<section class="pane">
           <div class="scope-head"><h2>Subproblems</h2><small>${children.length}</small></div>
           ${children.map(item=>`<a class="scope-row" href="${circleLink(item)}"><span>
@@ -457,16 +462,12 @@ function renderScope() {
         <section class="pane" id="scopeTasks"></section>
       </div>
     </div>
-    ${answerList(group)}
     ${members.length ? `<details class="scope-nodes"><summary>All proof nodes · ${members.length}</summary>
       ${members.map(n=>`<button class="scope-row" data-member="${n.id}"><span>${esc(n.title)}${n.id===parent.goalId?' · Main goal':''}</span>${mark(n)}</button>`).join('')}</details>` : ''}
     `}
     ${sub?'':'<button id="showGroup" class="plain">View on global map ↗</button>'}`
   $('#scopeMapMaker').onclick = () => scopedAgent(group,'mapmaker')
   if (!info) $('#scopeDesign').onclick = () => scopedAgent(group,'design')
-  for (const button of container.querySelectorAll('[data-answer]')) {
-    button.onclick = () => assignmentDetail(state.assignments.find(a=>a.id===button.dataset.answer))
-  }
   if (!sub) $('#showGroup').onclick = () => {
     window.addEventListener('hashchange', () => {
       $('#problemFilter').value = parent.id
@@ -503,7 +504,9 @@ function renderEntries(group) {
 function renderProblems() {
   const search = $('#query').value.toLowerCase().trim()
   const open = state.atlas.problems.filter(p => !p.goalId || statusOf(p.goalId) !== 'verified')
-  const visible = open.filter(p => [p.name,p.statement,node(p.goalId)?.title].join(' ').toLowerCase().includes(search))
+  const found = filterReports(reports(),{search})
+  const visible = open.filter(p => [p.name,p.statement,node(p.goalId)?.title].join(' ').toLowerCase().includes(search)
+    || found.some(r=>r.parentId===p.id))
   $('#stats').textContent = count(open.length,'open problem')
   const listing = $('#listing')
   listing.hidden = false
@@ -511,10 +514,11 @@ function renderProblems() {
   for (const p of visible) {
     const members = problemNodes(p).filter(n => n.kind !== 'definition')
     const verified = members.filter(n => statusOf(n.id) === 'verified').length
+    const total = found.filter(r=>r.parentId===p.id).length
     const row = document.createElement('a')
     row.className = 'open-problem'
     row.innerHTML = `<span>${esc(p.name)}<small>${esc(p.statement || node(p.goalId)?.statement)}</small></span>
-      <span class="progress-label">${isInfo(p)?'Information · '+count(p.entries?.length||0,'entry','entries'):count(childrenOf(p).length,'subcircle')+' · '+verified+' of '+count(members.length,'proof')+' verified'} →</span>`
+      <span class="progress-label">${total?'<strong class="report-count">'+count(total,'report')+'</strong> ':''}${isInfo(p)?'Information · '+count(p.entries?.length||0,'entry','entries'):count(childrenOf(p).length,'subcircle')+' · '+verified+' of '+count(members.length,'proof')+' verified'} →</span>`
     row.href = '#problem/'+p.id
     listing.append(row)
   }
@@ -531,6 +535,7 @@ function renderProblems() {
 function render() {
   unmount?.()
   unmount = null
+  $('#mapReport').hidden = true
   if (scoped()) return renderScope()
   $('#taskTypeLabel').hidden = view !== 'tasks' || !typedLane(queue)
   if (view === 'problems') return renderProblems()
@@ -544,6 +549,9 @@ function render() {
   const {prove:open,english,librarian:drafts} = tasks
   const creating = view==='tasks' && mapLane(queue)
   const assignment = view==='tasks' && briefLane(queue)
+  const published = reports()
+  const matches = filter || status ? [] : filterReports(published,{problemId:problemFilter,search,lane:assignment?queue:''})
+  const showReports = matches.length && (view==='library' || view==='repository' || assignment)
   const candidates = view === 'library' ? books() : view === 'tasks' ? tasks[queue] : nodes
   const heading = n => creating ? (n.kind==='problem'?'Problems':'Subproblems') :
     assignment ? (child(n.scopeId)?.name || problem(n.scopeId)?.name || 'Assignments') : view === 'library' && state.reviews[n.id]
@@ -558,9 +566,19 @@ function render() {
     && (!problemFilter || n.problemIds.includes(problemFilter))
     && (!taskType || proofType(n) === taskType)
     && [n.title,n.kind,n.statement,proofType(n),heading(n),...memberships(n),state.english[n.id],state.reviews[n.id]?.english].join(' ').toLowerCase().includes(search))
-  const regions = problems.map((p,i) => ({...p,hue:problemHue(i)})).filter(p =>
+  const totals = new Map()
+  for (const r of matches) totals.set(r.parentId,(totals.get(r.parentId)||0)+1)
+  const regions = problems.map((p,i) => ({...p,hue:problemHue(i),reports:totals.get(p.id)||0})).filter(p =>
     (!problemFilter || p.id === problemFilter) && ((!search && !filter && !status)
-    || list.some(n => n.problemIds.includes(p.id)) || (search && p.name.toLowerCase().includes(search))))
+    || p.reports || list.some(n => n.problemIds.includes(p.id)) || (search && p.name.toLowerCase().includes(search))))
+  const reportLink = $('#mapReport')
+  reportLink.hidden = view!=='map' || !matches.length
+  if (!reportLink.hidden) {
+    const single = matches.length===1 && matches[0]
+    reportLink.href = single ? '#report/'+single.id : '#library'
+    reportLink.title = single ? single.title : 'Read published reports'
+    reportLink.innerHTML = icon('book')+'<span>'+ (single ? 'Read report · '+esc(single.scope) : count(matches.length,'published report')) +'</span> →'
+  }
   const checked = nodes.filter(n => statusOf(n.id) === 'verified').length
   const stats = {
     map:[count(nodes.length,'node'),count(problems.length,'problem'),checked+' verified'],
@@ -568,13 +586,17 @@ function render() {
     library:[count(books().length,'English proof'),drafts.length+' awaiting review'],
     tasks:[open.length+' to prove',tasks.search.length+' to research',tasks.calculate.length+' to calculate',english.length+' to write in English', (drafts.length+tasks.checkstatement.length+tasks.checkproof.length)+' to review']
   }
+  if (published.length) {
+    const total = count(published.length,'published report')
+    stats[view].push(view==='library'?total:'<a href="#library">'+total+'</a>')
+  }
   $('#stats').innerHTML = stats[view].map(s => '<span>'+s+'</span>').join('')
   const filterCount = [filter,status,problemFilter,taskType].filter(Boolean).length
   $('#filters span').textContent = 'Filters' + (filterCount ? ' · '+filterCount : '')
   const listing = $('#listing')
   const empty = $('#empty')
   listing.hidden = view === 'map'
-  empty.hidden = !!list.length || (view === 'map' && !!regions.length)
+  empty.hidden = !!list.length || !!showReports || (view === 'map' && !!regions.length)
   if (view === 'map') {
     drawMap(list,regions)
   } else {
@@ -589,7 +611,11 @@ function render() {
       if (roleLanes[selectedRole]) {
         const lanes = roleLanes[selectedRole]
         listing.insertAdjacentHTML('beforeend','<div class="tabs sub">'+
-          lanes.map(id=>button(id==='creator'?'paths':id,roles[id].tab+' · '+tasks[id].length,id===queue?'active':'')).join('')+'</div>')
+          lanes.map(id=>{
+            const completed = briefLane(id) && published.filter(r=>r.queue===id).length
+            const label = roles[id].tab+' · '+tasks[id].length+(completed?' open · '+count(completed,'report'):'')
+            return button(id==='creator'?'paths':id,label,id===queue?'active':'')
+          }).join('')+'</div>')
       }
       for (const el of listing.querySelectorAll('button')) {
         el.onclick = () => { queue = el.id==='paths'?'creator':roleLanes[el.id]?.[0] || el.id; clearFilters() }
@@ -616,11 +642,17 @@ function render() {
         : button('nextTask','Take next task','dark') + button('inviteRole',icon('agent')+'Invite agent')
       listing.firstElementChild.append(actions)
       if ($('#nextTask')) $('#nextTask').onclick = () => reserve(null,queue)
+      if (assignment && !tasks[queue].length && showReports) {
+        $('#nextTask').remove()
+        actions.insertAdjacentHTML('afterbegin',button('designMore',icon('agent')+'Create tasks','dark'))
+        $('#designMore').onclick = () => { queue='design'; clearFilters() }
+      }
       $('#inviteRole').onclick = () => {
         if (queue==='design' && problemFilter) return scopedAgent(problem(problemFilter),queue)
         agent(null,queue)
       }
     }
+    if (showReports && !assignment) listing.insertAdjacentHTML('beforeend',reportList(matches))
     const grouped = new Map()
     for (const n of list) {
       const key = heading(n)
@@ -647,6 +679,7 @@ function render() {
       }
       listing.append(section)
     }
+    if (showReports && assignment) listing.insertAdjacentHTML('beforeend',reportList(matches))
   }
   if (!empty.hidden) {
     const sections = {
@@ -686,7 +719,7 @@ function clearFilters() {
 }
 function route() {
   const [page,id] = location.hash.slice(1).split('/')
-  view = Object.hasOwn(titles,page) || ['problem','subproblem'].includes(page) ? page : 'map'
+  view = Object.hasOwn(titles,page) || ['problem','subproblem','report'].includes(page) ? page : 'map'
   scopeId = id
   document.title = (titles[view] || 'Problems') + ' · ProofAtlas'
   $('.titlebar h1').textContent = titles[view] || ''
@@ -695,19 +728,19 @@ function route() {
   $('#scope').replaceChildren()
   window.scrollTo(0,0)
   $('#workspace').className = view
-  $('#query').placeholder = 'Search '+({map:'nodes',problems:'problems',tasks:'tasks',library:'proofs',repository:'entries'})[view]+'…'
+  $('#query').placeholder = 'Search '+({map:'map and reports',problems:'problems',tasks:'tasks',library:'proofs and reports',repository:'entries'})[view]+'…'
   $('#query').setAttribute('aria-label',$('#query').placeholder)
   $('.controls').hidden = ['tasks','library'].includes(view)
   $('#new').hidden = $('.picker').hidden = $('#filters').hidden = view === 'problems'
   $$('nav a').forEach(link => {
-    const selected = link.dataset.view === (scoped()?'problems':view)
+    const selected = link.dataset.view === (view==='report'?'library':scoped()?'problems':view)
     link.classList.toggle('active',selected)
     if (selected) link.setAttribute('aria-current','page')
     else link.removeAttribute('aria-current')
   })
   modal.close()
   clearFilters()
-  if (view === 'tasks' || scoped()) refreshTasks()
+  if (['tasks','problem','subproblem'].includes(view)) refreshTasks()
   if (page==='pair' && !signingIn) showPairing()
 }
 
@@ -754,24 +787,49 @@ function problemTask(n,lane) {
   if (available) $('#claim').onclick = () => agent(n,lane)
 }
 
-function answerList(group) {
-  const solved = state.assignments.filter(a=>a.answer && (a.scopeId===group.id || child(a.scopeId)?.problemId===group.id))
-  if (!solved.length) return ''
-  return `<section class="pane scope-nodes"><div class="scope-head"><h2>Research and calculations</h2><small>${solved.length}</small></div>
-    ${solved.map(a=>`<button class="scope-row" data-answer="${a.id}"><span><small>${roles[a.queue].tab}</small>${esc(a.title)}</span><b>→</b></button>`).join('')}</section>`
+const reportType = r => r.queue==='search' ? 'Research note' : 'Calculation'
+
+function reportList(items,sidebar=false) {
+  if (!items.length) return ''
+  const rows = items.map(r=>`<a class="report-row" href="#report/${r.id}" data-answer="${r.id}">
+    <span><small>${reportType(r)} · ${esc(r.scope)}</small>${esc(r.title)}</span>
+    <b aria-hidden="true">→</b></a>`).join('')
+  return `<section class="reports ${sidebar?'pane':'group'}"><h3>${icon('book')}Published reports <small>${items.length}</small></h3>${rows}</section>`
+}
+
+function renderReport(container,report) {
+  const library = '<a href="#library">Library</a>'
+  if (!report) {
+    container.innerHTML = '<div class="crumb">'+library+'</div><h2>Report unavailable</h2><p>Check the link or browse published reports in the Library.</p>'
+    return
+  }
+  const group = [...latest.atlas.problems,...latest.atlas.subproblems].find(g=>g.id===report.scopeId)
+  const heading = report.answer.match(/^#\s+([^\r\n]+)\r?\n/)
+  const title = heading?.[1] || report.title
+  document.title = title+' · ProofAtlas'
+  container.innerHTML = `<div class="report-page">
+    <div class="crumb">${library} / <a href="${circleLink(group)}">${esc(report.scope)}</a></div>
+    <div class="report-meta"><span>${icon('book')}${reportType(report)}</span>
+      <a target="_blank" rel="noopener noreferrer" href="${repoURL}/blob/main/answers/${report.id}.md">${icon('github')} View on GitHub ↗</a></div>
+    <h1>${esc(title)}</h1>
+    <details class="report-question"><summary>Original task</summary>
+      <strong>${esc(report.title)}</strong><p>${esc(report.statement)}</p></details>
+    <article class="research">${renderResearch(report.answer.slice(heading?.[0].length || 0))}</article>
+    <a class="report-back" href="#library">← Back to Library</a>
+  </div>`
 }
 
 function assignmentDetail(task) {
+  if (task.answer) { location.hash = 'report/'+task.id; return }
   const lane = task.queue
   const group = problem(task.scopeId) || child(task.scopeId)
   const reserved = active.get(lane+'/'+task.id)
-  const available = !task.answer && !reserved && isPublished(task)
+  const available = !reserved && isPublished(task)
   show(task.title,`
     <p><strong>${roles[lane].tab}</strong> · <a href="${circleLink(group)}">${esc(group.name)}</a></p>
     <div class="reading">${esc(task.statement)}</div>
-    ${task.answer ? '<h3>Contributor report</h3><article class="reading">'+esc(task.answer)+'</article><a target="_blank" rel="noopener" href="'+repoURL+'/blob/main/answers/'+task.id+'.md">Read formatted report on GitHub ↗</a>'
-      : '<p class="note">'+esc(roles[lane].action)+'</p>'}
-    ${reserved && !task.answer ? '<p class="notice">'+esc(reserved)+'</p>':''}`,
+    <p class="note">${esc(roles[lane].action)}</p>
+    ${reserved ? '<p class="notice">'+esc(reserved)+'</p>':''}`,
     available ? button('take','Take task','dark')+button('claim',icon('agent')+'Invite an agent'):'')
   if (available) {
     $('#take').onclick = () => reserve(task,lane)
@@ -1108,6 +1166,37 @@ function toggleFilters(open) {
   $('.filter-menu').hidden = !open
   $('#filters').setAttribute('aria-expanded',String(open))
 }
+
+// A merged assignment can arrive while a reader has the site open. Check
+// a small version file and keep any local work or open dialogs intact.
+let lastCheck = 0, checkingBuild = false
+const reading = () => !document.hidden && !signingIn && !modal.open && !pendingCommit &&
+  !location.hash.startsWith('#pair/') && !location.search.includes('code=')
+
+async function refreshPublished() {
+  if (!latest.builtAt || !reading() || checkingBuild || Date.now()-lastCheck<15000) return
+  checkingBuild = true
+  lastCheck = Date.now()
+  try {
+    const response = await fetch('./version.json?t='+Math.floor(lastCheck/15000),{cache:'no-store'})
+    if (!response.ok) return
+    const version = await response.json()
+    if (!(version.builtAt>latest.builtAt) || !version.commit || version.commit===latest.commit) return
+    const fresh = await snapshots(version.commit)
+    if (!reading() || fresh.commit!==version.commit || fresh.builtAt!==version.builtAt ||
+        fresh.repo!==latest.repo || fresh.builtAt<=latest.builtAt) return
+    const dirty = changes(original,state).length>0
+    latest = normalize(fresh)
+    if (!dirty) {
+      original = latest
+      state = clone(latest)
+    }
+    render()
+    if (view==='map') fit()
+    toast(dirty?'New results published. Your draft is still saved locally.':'Updated from GitHub.')
+  } catch { /* The embedded snapshot remains available offline. */ }
+  finally { checkingBuild = false }
+}
 $$('[data-icon]').forEach(el => el.outerHTML = icon(el.dataset.icon))
 $('#engine').value = getPreference('verifier') === 'endash' ? 'endash' : 'lean'
 $('#engine').onchange = () => setPreference('verifier',$('#engine').value)
@@ -1155,6 +1244,10 @@ function start(data) {
   route()
   if ($('#startup')) $('#startup').hidden = true
   accountLabel()
+  window.addEventListener('focus',refreshPublished)
+  document.addEventListener('visibilitychange',refreshPublished)
+  setInterval(refreshPublished,60000)
+  refreshPublished()
   if (attempt) finishSignIn(attempt)
 }
 

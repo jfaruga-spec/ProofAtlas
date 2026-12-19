@@ -1,8 +1,8 @@
 export const sourcePath = node => 'proofs/' + node.id + (node.engine === 'endash' ? '.en' : '.lean')
 const endpoint = repo => 'https://api.github.com/repos/' + repo
 
-export async function snapshots() {
-  const response = await fetch('./data.json', {cache:'no-store'})
+export async function snapshots(revision) {
+  const response = await fetch('./data.json'+(revision?'?rev='+encodeURIComponent(revision):''), {cache:'no-store'})
   if (!response.ok) throw Error('Could not load the proof map.')
   return response.json()
 }

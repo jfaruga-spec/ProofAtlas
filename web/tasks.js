@@ -1,3 +1,26 @@
+// Published reports belong to their scope, independently of formal proof nodes.
+export function publishedReports(atlas, assignments) {
+  const groups = new Map([...atlas.problems,...(atlas.subproblems || [])].map(p=>[p.id,p]))
+  const reports = []
+  for (const task of assignments) {
+    if (!task.answer || !['search','calculate'].includes(task.queue)) continue
+    const group = groups.get(task.scopeId)
+    if (!group || group.type==='information') continue
+    const parent = group.problemId ? groups.get(group.problemId) : group
+    if (!parent || parent.type==='information') continue
+    const scope = group===parent ? parent.name : parent.name+' / '+group.name
+    reports.push({...task, parentId:parent.id, scope})
+  }
+  return reports
+}
+
+export function filterReports(reports, {problemId, lane, search=''}) {
+  const query = search.trim().toLowerCase()
+  return reports.filter(r=>(!lane || r.queue===lane) &&
+    (!problemId || r.parentId===problemId || r.scopeId===problemId) &&
+    (!query || [r.title,r.scope,r.statement,r.answer,r.queue].some(value=>value.toLowerCase().includes(query))))
+}
+
 export function taskQueues(atlas, statusOf, ready, needsEnglish, drafts, assignments=[]) {
   const {problems,subproblems,nodes} = atlas
   const scopes = [...problems,...subproblems]

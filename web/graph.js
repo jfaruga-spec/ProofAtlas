@@ -147,6 +147,12 @@ export function draw(nodes, label, open, onMove, problems, editProblem, onMovePr
     const stats = document.createElement('small')
     stats.textContent = p.type==='information' ? 'Information · '+p.total : p.total+(p.total===1?' node':' nodes')+' · '+p.verified+' verified'
     tag.append(stats)
+    if (p.reports) {
+      const reports = document.createElement('small')
+      reports.className = 'region-reports'
+      reports.textContent = p.reports+(p.reports===1?' report':' reports')
+      tag.append(reports)
+    }
     region.append(tag)
     region.title = p.name + (editing ? ' · Drag to move or click to open' : ' · Open problem')
     region.onclick = event => {
