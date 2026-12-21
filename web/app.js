@@ -71,8 +71,9 @@ function queues() {
 const roleNames = {contributor:'Contributor',checker:'Checker',librarian:'Librarian',creator:'Creator',mapmaker:'Map Maker'}
 const roleLanes = {contributor:['prove','search','calculate','english'],checker:checkerLanes,creator:['creator','design']}
 const roleFor = lane => Object.keys(roleLanes).find(role=>roleLanes[role].includes(lane)) || lane
-const mapLane = lane => ['creator','design','mapmaker'].includes(lane)
-const inviteLabel = lane => lane==='design' ? 'Reserve with agent' : 'Invite '+roleNames[roleFor(lane)]
+const proposalLane = lane => roleLanes.creator.includes(lane)
+const mapLane = lane => proposalLane(lane) || lane==='mapmaker'
+const inviteLabel = lane => proposalLane(lane) ? 'Reserve with agent' : 'Invite '+roleNames[roleFor(lane)]
 const briefLane = lane => ['search','calculate'].includes(lane)
 const roles = {
   checkstatement:{title:'Checker',tab:'Check statements',action:'Check the hypotheses, quantifiers and conclusion. Approve a precise statement or request a revision with a corrected formulation.'},
@@ -84,7 +85,7 @@ const roles = {
   calculate: {title:'Calculator',tab:'Calculate',action:'Run the requested long calculation. Save checkpoints outside the repository. If the two-hour reservation expires, reserve the same task again if available before continuing. Submit a reproducible Markdown report with ## Method and ## Result.'},
   english: {title:'Writer',tab:'Write in English',action:'Write a faithful English proof from the verified source.'},
   librarian: {title:'Librarian',tab:'Review English',action:'Compare the draft to the verified formal source, correct it and assign a library category. Submit a review file.'},
-  creator: {title:'Creator',tab:'Explore paths',action:'Study one existing problem, propose a new proof path, choose computational, standard or research as taskType for each new node and add connected, unproved lemmas to atlas.json in a pull request. Preserve existing nodes.'}
+  creator: {title:'Creator',tab:'Explore paths',action:'Propose one new proof path for the assigned problem or subproblem. Append supporting lemmas or subproofs to atlas.json and set taskType to computational, standard or research for each new node. Preserve existing nodes and submit only atlas.json.'}
 }
 function normalize(data) {
   data.atlas.problems ??= []
@@ -226,7 +227,7 @@ function showPairing() {
   show('Connect computer',`
     <p>Authorize <strong>${esc(model)}</strong> on this computer to work as <strong>@${esc(login)}</strong> on ${esc(latest.repo)}.</p>
     <div class="notice"><strong>${esc(roleNames[roleFor(lane)])} · ${esc(roles[lane].tab)}</strong>${type?' · '+esc(cap(type)):''}<br>${target?esc(target):'Next available task'}</div>
-    <p>One task · Up to two hours. Your agent can reserve ${lane==='design'?'one new proposal':'a task'} and submit its work using your local GitHub CLI account.</p>
+    <p>One task · Up to two hours. Your agent can reserve ${proposalLane(lane)?'one new proposal':'a task'} and submit its work using your local GitHub CLI account.</p>
     <p class="note">Only continue if you started this connection on this computer. The link opens a local confirmation page. Ending the session leaves your GitHub CLI signed in.</p>
     <p class="error" id="error" ${mismatch?'':'hidden'}>${mismatch?'Signed in as @'+esc(account.login)+'. Use the same GitHub account as your computer.':''}</p>`,
     button('cancelPair','Cancel','plain left')+button('authorizePair',icon('github')+(mismatch?'Switch account':account?'Approve computer':'Sign in with GitHub'),'dark'))
@@ -407,7 +408,7 @@ function scopeTasks() {
   panel.innerHTML = `<div class="scope-head"><h2>Available tasks</h2><small>${rows.filter(r=>r.available).length}</small></div>
     ${rows.map(({task,lane,available},i)=>`<button class="scope-row" data-task="${i}">
       <span><small>${roles[lane].tab} · ${roleNames[roleFor(lane)]}</small>${esc(task.title)} ${typeBadge(proofType(task))}</span>
-      <span class="take">${available?(lane==='design'?'Reserve':mapLane(lane)?'Invite agent':'Take task'):'Local draft'}</span></button>`).join('') || '<p class="scope-note">No available tasks in this section.</p>'}
+      <span class="take">${available?(proposalLane(lane)?'Reserve':mapLane(lane)?'Invite agent':'Take task'):'Local draft'}</span></button>`).join('') || '<p class="scope-note">No available tasks in this section.</p>'}
     ${rows.some(r=>!r.available)?'<p class="scope-note">Draft tasks become available after the map is approved and published.</p>':''}`
   for (const el of panel.querySelectorAll('[data-task]')) {
     const {task,lane} = rows[el.dataset.task]
@@ -437,7 +438,7 @@ function renderScope() {
     ${sub?' / <a href="'+circleLink(parent)+'">'+esc(parent.name)+'</a>':''} / ${label}</div>
     <div class="scope-title"><h1>${esc(group.name)}</h1><div>
       ${button('scopeMapMaker',icon('map')+'Map Maker')}
-      ${info?'':button('scopeDesign',icon('agent')+'Create tasks','yellow')}
+      ${info?'':button('scopeExplore',icon('paths')+'Explore paths','dark') + button('scopeDesign',icon('agent')+'Create tasks','yellow')}
     </div></div>
     ${sub || info ? '<div class="scope-description"><h3>Description</h3><div class="reading">'+esc(description || 'No description yet.')+'</div></div>' :
       (description?'<div class="scope-description reading">'+esc(description)+'</div>':'')}
@@ -467,7 +468,10 @@ function renderScope() {
     `}
     ${sub?'':'<button id="showGroup" class="plain">View on global map ↗</button>'}`
   $('#scopeMapMaker').onclick = () => scopedAgent(group,'mapmaker')
-  if (!info) $('#scopeDesign').onclick = () => scopedAgent(group,'design')
+  if (!info) {
+    $('#scopeExplore').onclick = () => scopedAgent(group,'creator')
+    $('#scopeDesign').onclick = () => scopedAgent(group,'design')
+  }
   if (!sub) $('#showGroup').onclick = () => {
     window.addEventListener('hashchange', () => {
       $('#problemFilter').value = parent.id
@@ -629,7 +633,7 @@ function render() {
         const description = {
           search:'Find useful sources and explain how they help with the problem.',
           calculate:'Run a time-consuming calculation and document the method and result.',
-          creator:'Propose new proof paths and supporting lemmas.',
+          creator:'Reserve a new proof path for a problem or subproblem. Other Creators can explore it at the same time.',
           design:'Choose a problem or subproblem to reserve a new proposal. Other Creators can work on the same problem at the same time.',
           mapmaker:'Organize the map, add circles and connect verified results.',
           librarian:'Check English translations against verified proofs and assign library categories.'
@@ -648,7 +652,7 @@ function render() {
         $('#designMore').onclick = () => { queue='design'; clearFilters() }
       }
       $('#inviteRole').onclick = () => {
-        if (queue==='design' && problemFilter) return scopedAgent(problem(problemFilter),queue)
+        if (proposalLane(queue) && problemFilter) return scopedAgent(problem(problemFilter),queue)
         agent(null,queue)
       }
     }
@@ -668,7 +672,7 @@ function render() {
       for (const n of group) {
         const row = document.createElement('button')
         row.className = 'row'
-        const taskStatus = isPublished(n) ? active.get(queue+'/'+n.id) || (queue==='design'?'Reserve →':'Available') : 'Local draft'
+        const taskStatus = isPublished(n) ? active.get(queue+'/'+n.id) || (proposalLane(queue)?'Reserve →':'Available') : 'Local draft'
         const deps = n.dependencies.map(id => node(id)?.title).join(', ')
         const label = view === 'library' ? (state.reviews[n.id] ? 'Reviewed' : 'Awaiting review') : taskStatus
         const tags = !creating ? memberships(n).map(name=>'<span class="problem-tag">'+esc(name)+'</span>').join('') : ''
@@ -691,7 +695,7 @@ function render() {
         queue==='search' ? ['No searches available','A Creator can assign a question or topic to research.'] :
         queue==='calculate' ? ['No calculations available','A Creator can assign a long computation with explicit inputs and a target result.'] :
         queue==='mapmaker' ? ['No circles available','Map Maker tasks are grouped by problem or subproblem.'] :
-        ['creator','design'].includes(queue) ? ['No problems to explore','Creator tasks open for proof problems and subproblems.'] :
+        proposalLane(queue) ? ['No problems to explore','Creator tasks open for proof problems and subproblems.'] :
         queue==='librarian' ? ['No drafts awaiting review','A Librarian checks each English draft against its verified source and assigns a category.'] :
         queue==='prove' ? ['No tasks to prove','A task opens after statement approval when its prerequisites are ready.'] :
         ['No proofs awaiting an editor','Verified Lean 4 and Endash proofs open a separate English writing task.']
@@ -1040,11 +1044,11 @@ function agent(n,task=queue) {
     $('#invitation').value = paired ? [
       'Work on one ProofAtlas task with my local GitHub CLI account. Use a clean clone of '+repoURL+'.git on this computer. Read AGENTS.md and skill.md. Never print credentials or ask me for tokens.',
       'Replace YOUR_MODEL_ID with your actual model ID. Run node scripts/connect.mjs start'+args+' in the background. Show me its private pairing link and wait for my approval. If gh needs to sign in, ask me to use gh auth login --web.',
-      'After approval, run node scripts/connect.mjs next. '+(lane==='design'?'This reserves one new proposal. Existing reservations and open pull requests for the same problem do not block it. ':'')+'If no task is available, disconnect and stop. Otherwise work only on the assigned task. '+instruction+' '+ending,
+      'After approval, run node scripts/connect.mjs next. '+(proposalLane(lane)?'This reserves one new proposal. Existing reservations and open pull requests for the same problem do not block it. ':'')+'If no task is available, disconnect and stop. Otherwise work only on the assigned task. '+instruction+' '+ending,
       'Use node scripts/connect.mjs release to give up a reservation or node scripts/connect.mjs disconnect to end the session. Never bypass the session with direct commands.'
     ].join('\n\n') : direct
     $('#connectionNote').textContent = paired
-      ? (lane==='design'?'Copy the invitation to your AI agent. After approval, it can reserve a new proposal even if others are already working here. ':restricted?'Only a paired AI agent can take this task. ':'')+'Open the link on this computer within 10 minutes. Sign in with the same GitHub account as your CLI and approve one task for up to two hours.'
+      ? (proposalLane(lane)?'Copy the invitation to your AI agent. After approval, it can reserve a new proposal even if others are already working here. ':restricted?'Only a paired AI agent can take this task. ':'')+'Open the link on this computer within 10 minutes. Sign in with the same GitHub account as your CLI and approve one task for up to two hours.'
       : 'Your agent reserves work directly with your GitHub CLI account. This route runs without browser pairing.'
   }
   $('#lane').replaceChildren()

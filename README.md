@@ -43,7 +43,9 @@ For a formal proof, choose **Standard** for established methods, **Computational
 
 ### How Creator assigns work
 
-Choose **Creator → Create tasks** for any published proof problem or subproblem. You can reserve it even while another Creator is working on it or has a proposal under review. Each paired session gets a separate GitHub issue for one new task. All other queues allow one active reservation per task.
+Open any published proof problem or subproblem and select **Explore paths** to propose a route with one or more lemmas or subproofs. Select **Create tasks** to propose one task for a Contributor. Both options are also available under **Tasks → Creator**.
+
+Each paired session reserves its own proposal in a separate GitHub issue. Both options stay available while others work or wait for review. If the published map changes before submission, release the stale reservation and reserve a fresh proposal using the latest map. All other queues allow one active reservation per task.
 
 For **Prove**, the paired agent adds one new lemma or subproof to `atlas.json`. Contributors can reserve the proof once its statement passes review and its prerequisites are ready.
 

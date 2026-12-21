@@ -147,6 +147,61 @@ test('A missing listing times out without granting an exclusive Search lease', a
   assert.deepEqual(issues.map(issue => issue.state), ['closed']);
 });
 
+function pathProposal(title, subproblemIds = []) {
+  const category = { id: randomUUID(), name: title };
+  const lemma = { id: randomUUID(), title, statement: 'Lemma for ' + title, kind: 'lemma',
+    categoryId: category.id, problemIds: [root.id], subproblemIds, taskType: 'standard',
+    engine: 'lean', x: 0, y: 0, dependencies: [] };
+  const step = { ...lemma, id: randomUUID(), title: title + ' step', statement: 'Use ' + title,
+    kind: 'subproof', dependencies: [lemma.id] };
+  return { ...atlas, categories: [category], nodes: [lemma, step] };
+}
+
+test('Explore paths reserves independent proposals for one problem during work and review', async t => {
+  const { run, next, check, submit, save, prs, uploads, issues } = await fixture(t);
+  const first = await next('creator', root.id);
+  const second = await next('creator', root.id);
+  assert.notEqual(first.issue, second.issue);
+  assert.deepEqual((await run(['status'])).map(r => r.issue), [first.issue, second.issue]);
+  save('atlas.json', pathProposal('First'));
+  await check(first);
+  await submit(first);
+  save('atlas.json', atlas); // A fresh checkout while the first PR is open.
+  const scopes = await run(['tasks', '--queue', 'creator']);
+  assert.deepEqual(scopes.map(task => task.id), [root.id, child.id]);
+  const third = await next('creator', root.id);
+  save('atlas.json', pathProposal('Second'));
+  await submit(second);
+  assert.equal(new Set(prs.map(pr => pr.head)).size, 2);
+  assert.deepEqual(uploads.map(upload => upload.path), ['atlas.json', 'atlas.json']);
+  for (const [index, lease] of [first, second].entries()) {
+    assert.ok(prs[index].body.includes('Closes #' + lease.issue));
+    assert.match(prs[index].body, /ProofAtlas map signature: test\./);
+  }
+  await run(['release', String(first.issue)]);
+  await assert.rejects(check(first), /no longer active/);
+  save('atlas.json', pathProposal('Third'));
+  await check(third);
+  issues[third.issue - 1].created_at = '2000-01-01T00:00:00Z';
+  await assert.rejects(submit(third), /no longer active/);
+  assert.equal(uploads.length, 2);
+});
+
+test('Explore paths checks the selected subproblem and rejects stale maps even with parallel leases', async t => {
+  const { next, check, submit, save, publish, uploads } = await fixture(t, { staleLists: true });
+  const a = await next('creator', child.id);
+  const b = await next('creator', child.id);
+  save('atlas.json', pathProposal('Parent only'));
+  await assert.rejects(check(a), /reserved subproblem/);
+  const proposed = pathProposal('Accepted path', [child.id]);
+  save('atlas.json', proposed);
+  await submit(a);
+  publish('atlas.json', proposed);
+  save('atlas.json', pathProposal('Stale proposal', [child.id]));
+  await assert.rejects(submit(b), /Task changed/);
+  assert.equal(uploads.length, 1);
+});
+
 test('Design accepts multiple reservations and open PRs for the same scope', async t => {
   const { run, next, check, submit, save, prs, uploads, issues } = await fixture(t);
   const propose = async title => {
@@ -254,6 +309,7 @@ test('paired Map Maker can organize empty circles and add scoped proof or inform
     await assert.rejects(run(['next', '--queue', queue, '--model', 'human']), /paired AI/);
   }
   const lease = await next('mapmaker', root.id);
+  await assert.rejects(next('mapmaker', root.id), /unavailable/);
   await assert.rejects(run(['next', child.id, '--queue', 'mapmaker', '--model', 'test-model']), /does not match/);
   const extra = { ...root, id: randomUUID(), name: 'New problem' };
   const entry = { kind: 'note', title: 'Fact', text: 'Example' };
