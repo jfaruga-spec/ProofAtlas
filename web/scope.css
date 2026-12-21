@@ -196,6 +196,10 @@ button.satellite:active{transform:translate(-50%,-50%)}
   .region>span{font-size:.57rem;letter-spacing:.07em;padding:3px;line-height:1.25;width:106px}
   .region>span small{display:none}
 }
+@media(max-width:440px){
+  .scope-title>div:has(#scopeExplore){width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
+  .scope-title>div:has(#scopeExplore) button{padding:8px 2px;gap:4px;flex-direction:column;white-space:normal;font-size:.8rem}
+}
 @media(max-width:420px){.map #filters svg{display:none}.map .toolbar{padding:8px;gap:6px}.map .search{padding:0 8px}.map .search input{font-size:.82rem}}
 #account{padding:0 7px;gap:6px;max-width:145px}
 #account span{overflow:hidden;text-overflow:ellipsis}

@@ -40,7 +40,7 @@ Connect computer
    the same GitHub account and approves the request. Wait for confirmation.
 3. Run node scripts/connect.mjs next. If no task is available, disconnect and
    stop. Otherwise record the reservation issue number. Follow the agent guide.
-   In design, each paired session gets its own GitHub issue. You can reserve
+   In creator and design, each session gets its own GitHub issue. You can reserve
    the same published proof problem or subproblem while others are working
    or awaiting review. All other queues allow one active reservation per task.
 4. Write one file following the agent guide. Run node scripts/connect.mjs check.

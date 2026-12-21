@@ -11,7 +11,8 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 // The ticket belongs to this process only. Neither gh nor verifiers may inherit it.
 const pairTicket = process.env.PROOFATLAS_PAIR_TICKET;
 delete process.env.PROOFATLAS_PAIR_TICKET;
-const pairedQueues = new Set(['creator', 'design', 'mapmaker']);
+const proposalQueues = new Set(['creator', 'design']);
+const pairedQueues = new Set([...proposalQueues, 'mapmaker']);
 const ttl = 2 * 60 * 60 * 1000;
 const leasePrefix = 'ProofAtlas lease ';
 const taskTypes = ['computational', 'standard', 'research'];
@@ -228,10 +229,10 @@ async function readBoard({ base, repo, user }, queue, selected, type) {
   const nodes = new Map(atlas.nodes.map(node => [node.id, node]));
   const hasProof = id => nodes.has(id) && paths.has(fileFor(nodes.get(id)));
   const ready = id => nodes.get(id)?.kind === 'definition' || hasProof(id);
-  // Design selects a problem to contribute to. Each proposal gets its own
-  // issue and branch, so neither another lease nor a PR can occupy the scope.
-  const leases = queue === 'design' ? new Map() : activeLeases(base);
-  const pending = queue === 'design' ? new Set() : pendingTasks(base);
+  // Each Creator proposal has its own issue and branch. The scope stays open.
+  const proposing = proposalQueues.has(queue);
+  const leases = proposing ? new Map() : activeLeases(base);
+  const pending = proposing ? new Set() : pendingTasks(base);
   const answering = queue === 'search' || queue === 'calculate';
   const tasks = answering ? answerTasks(base, atlas, paths, queue, selected) : new Map();
   const byProblem = pairedQueues.has(queue);
@@ -248,7 +249,7 @@ async function readBoard({ base, repo, user }, queue, selected, type) {
     }
   }
   const verified = new Map();
-  const report = !answering && !['creator', 'design'].includes(queue) && atlas.nodes.some(node => node.kind !== 'definition')
+  const report = !answering && !proposing && atlas.nodes.some(node => node.kind !== 'definition')
     ? await verificationReport(repo, sha) : undefined;
   if (queue === 'mapmaker' && candidates.length) {
     for (const node of atlas.nodes) {
@@ -318,15 +319,16 @@ function activeLeases(base) {
   const leases = new Map();
   for (const issue of pages(base + '/issues')) {
     const key = leaseId(issue);
-    const id = key?.startsWith('design/') ? key + '/' + issue.number : key;
-    if (id && expiry(issue) > Date.now() && (!leases.has(id) || issue.number < leases.get(id).number)) {
+    if (!key) continue;
+    const id = proposalQueues.has(key.split('/')[0]) ? key + '/' + issue.number : key;
+    if (expiry(issue) > Date.now() && (!leases.has(id) || issue.number < leases.get(id).number)) {
       leases.set(id, issue);
     }
   }
   return leases;
 }
 
-function activeDesign(issue, task, user) {
+function activeProposal(issue, task, user) {
   return issue.state === 'open' && expiry(issue) > Date.now() &&
     issue.user?.id === user.id && leaseId(issue) === task.key &&
     issue.body.split(/\r?\n/).includes('Target: ' + task.fingerprint);
@@ -407,7 +409,7 @@ async function claim(session, board, id, model) {
     body: ['ProofAtlas reservation', 'Model: ' + model, 'Target: ' + fingerprint,
       assignment, 'Expires two hours after creation.'].join('\n'),
   });
-  if (queue !== 'design') await confirmExclusiveLease(session.base, key, issue);
+  if (!proposalQueues.has(queue)) await confirmExclusiveLease(session.base, key, issue);
   const verifiedIds = queue === 'mapmaker' ? [...board.verified.keys()] : undefined;
   const reserved = queue === 'design' ? designTask(task, issue, board.paths) : task;
   return { ...reserved, ...receipt(issue), verifiedIds };
@@ -735,10 +737,10 @@ async function submit(session, board, issue, task, existing, branch) {
     });
   }
   if (!existing) {
-    if (task.queue === 'design') {
+    if (proposalQueues.has(task.queue)) {
       const current = api(session.base + '/issues/' + issue.number);
-      requireThat(activeDesign(current, task, session.user) && current.body === issue.body,
-        'This design reservation changed or is no longer active.');
+      requireThat(activeProposal(current, task, session.user) && current.body === issue.body,
+        'This proposal reservation changed or is no longer active.');
     } else {
       requireThat(!pendingTasks(session.base).has(task.key), 'Another submission is pending review.');
       requireThat(activeLeases(session.base).get(task.key)?.number === issue.number,
@@ -815,7 +817,7 @@ export async function run(argv = process.argv.slice(2)) {
   requireThat(reserved && issue.body.split(/\r?\n/).includes('Target: ' + reserved.fingerprint),
     'Task changed or completed. Review the current queue before continuing.');
   const task = submissionTask(reserved, issue, board);
-  const active = queue === 'design' ? activeDesign(issue, task, user) : board.leases.get(key)?.number === issue.number;
+  const active = proposalQueues.has(queue) ? activeProposal(issue, task, user) : board.leases.get(key)?.number === issue.number;
   if (pairedQueues.has(queue)) requireThat(active, 'The paired reservation is no longer active.');
   if (command === 'check') {
     await checkSubmission(session, board, issue, task);
