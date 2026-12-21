@@ -1,5 +1,10 @@
 {
-  "categories": [],
+  "categories": [
+    {
+      "id": "33250d00-716b-47a9-b70e-92a22e751ecd",
+      "name": "K3 squares and real multiplication"
+    }
+  ],
   "problems": [
     {
       "id": "036fd597-5c0d-4eca-ab4a-750555b3e3ec",
@@ -51,5 +56,54 @@
       "radius": 210
     }
   ],
-  "nodes": []
+  "nodes": [
+    {
+      "id": "ce6e311a-1104-4e42-bf0d-e969b7b84b71",
+      "title": "When two K3 correspondence actions span the endomorphism field",
+      "statement": "In a real quadratic endomorphism field with basis (id, √m), write two actions as (a, b) and (c, d). Prove that their rational linear combinations give every action exactly when their determinant is nonzero.\n\nLean 4 target\n\n∀ (a b c d : Rat),\n  a * d - b * c ≠ 0 ↔\n  ∀ (x y : Rat), ∃ (u v : Rat),\n    u * a + v * c = x ∧ u * b + v * d = y",
+      "categoryId": "33250d00-716b-47a9-b70e-92a22e751ecd",
+      "kind": "lemma",
+      "engine": "lean",
+      "taskType": "standard",
+      "dependencies": [],
+      "problemIds": [
+        "928da90c-3641-4102-a6d7-fa9b1aae4878"
+      ],
+      "x": 327,
+      "y": -289
+    },
+    {
+      "id": "d384bb8d-9938-4009-8fa3-ab76d3c60122",
+      "title": "Changing fiber and divisor coordinates preserves algebraicity",
+      "statement": "Model a rational Hodge class on a K3 square by (w, x, y). The vector w records the two point fibers and the ordered products of divisor basis classes. The pair (x, y) records the action x·id + y·√m on the transcendental part. Let A mean that a class has an algebraic representative. Assuming closure under rational linear combinations and algebraicity of all (w, 0, 0), prove that changing w does not affect A.\n\nLean 4 target\n\n∀ (n : Nat) (A : (Fin n → Rat) → Rat → Rat → Prop),\n  (∀ w, A w 0 0) →\n  (∀ (w z : Fin n → Rat) (a b c d u v : Rat),\n    A w a b → A z c d →\n    A (fun i => u * w i + v * z i) (u * a + v * c) (u * b + v * d)) →\n  ∀ (w z : Fin n → Rat) (x y : Rat), A w x y ↔ A z x y",
+      "categoryId": "33250d00-716b-47a9-b70e-92a22e751ecd",
+      "kind": "lemma",
+      "engine": "lean",
+      "taskType": "standard",
+      "dependencies": [],
+      "problemIds": [
+        "928da90c-3641-4102-a6d7-fa9b1aae4878"
+      ],
+      "x": 495,
+      "y": -289
+    },
+    {
+      "id": "e0b20397-2a96-4868-9182-e2543553964e",
+      "title": "Reduce algebraicity on a K3 square to one nonscalar action",
+      "statement": "In the real quadratic case, encode a class by its fiber and divisor coordinates w and its action a·id + b·√m on the transcendental part. For Picard number ρ, take n = 2 + ρ². Let A denote algebraic representability. Assume closure under rational linear combinations, algebraicity of the zero-action classes, and a diagonal class with action (1, 0). Its other coordinates may be nonzero.\n\nProve that every class is algebraic if and only if some algebraic class has b ≠ 0. Use the spanning criterion to match a desired action and the fiber and divisor lemma to match the remaining coordinates. The geometric construction of the nonscalar witness is a separate problem.\n\nLean 4 target\n\n∀ (n : Nat) (A : (Fin n → Rat) → Rat → Rat → Prop),\n  (∀ w, A w 0 0) →\n  (∀ (w z : Fin n → Rat) (a b c d u v : Rat),\n    A w a b → A z c d →\n    A (fun i => u * w i + v * z i) (u * a + v * c) (u * b + v * d)) →\n  (∃ w, A w 1 0) →\n  ((∀ (w : Fin n → Rat) (a b : Rat), A w a b) ↔\n    ∃ (w : Fin n → Rat) (a b : Rat), A w a b ∧ b ≠ 0)",
+      "categoryId": "33250d00-716b-47a9-b70e-92a22e751ecd",
+      "kind": "subproof",
+      "engine": "lean",
+      "taskType": "standard",
+      "dependencies": [
+        "ce6e311a-1104-4e42-bf0d-e969b7b84b71",
+        "d384bb8d-9938-4009-8fa3-ab76d3c60122"
+      ],
+      "problemIds": [
+        "928da90c-3641-4102-a6d7-fa9b1aae4878"
+      ],
+      "x": 411,
+      "y": -149
+    }
+  ]
 }
