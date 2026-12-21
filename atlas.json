@@ -104,6 +104,56 @@
       ],
       "x": 411,
       "y": -149
+    },
+    {
+      "id": "cd798684-9c22-48a5-b98c-dd889dff7a42",
+      "title": "Detect a nonscalar K3 action from two traces",
+      "statement": "Let T be the transcendental part of a K3 surface with endomorphism field ℚ(√m), with m positive and nonsquare. Write r = dimℚ T. A correspondence acting by a + b√m has blocks [[a, mb], [b, a]] in the rational basis induced by a field basis of T. Let L₁ be its trace on T and L₂ the trace of its square on T. If starting with total traces, subtract the contributions of H⁰, the rational Néron–Severi space and H⁴ separately for each power.\n\nAssume the two block trace formulas below. Show that rL₂ − L₁² equals m(rb)² and detects b ≠ 0. Only nonvanishing of r and m is needed for this arithmetic step.\n\nLean 4 target\n\n∀ (r m a b L₁ L₂ : Rat),\n  r ≠ 0 → m ≠ 0 →\n  L₁ = r * a → L₂ = r * (a * a + m * b * b) →\n  (r * L₂ - L₁ * L₁ = m * (r * b) * (r * b)) ∧\n  (r * L₂ ≠ L₁ * L₁ ↔ b ≠ 0)",
+      "categoryId": "33250d00-716b-47a9-b70e-92a22e751ecd",
+      "kind": "lemma",
+      "engine": "lean",
+      "taskType": "standard",
+      "dependencies": [],
+      "problemIds": [
+        "928da90c-3641-4102-a6d7-fa9b1aae4878"
+      ],
+      "x": 490,
+      "y": -370
+    },
+    {
+      "id": "e287b169-65d7-496e-9f48-1fcd0861dc76",
+      "title": "Find the first nonscalar correspondence in a finite list",
+      "statement": "For k candidates on a fixed K3 square, the two rational trace tables L₁ and L₂ are the only candidate data read by the search. Here r is the rational dimension of T and m is the radicand. The hidden coordinates a and b specify the actions aᵢ + bᵢ√m and are used to state correctness.\n\nProve that the returned index is the first with bᵢ ≠ 0. If the search returns none, every listed action is scalar. Include the empty list and use exact rational arithmetic.\n\nLean 4 target\n\n∀ (k : Nat) (r m : Rat) (a b L₁ L₂ : Fin k → Rat),\n  r ≠ 0 → m ≠ 0 →\n  (∀ i, L₁ i = r * a i) →\n  (∀ i, L₂ i = r * (a i * a i + m * b i * b i)) →\n  match (List.finRange k).find? (fun i => decide (r * L₂ i ≠ L₁ i * L₁ i)) with\n  | some i => b i ≠ 0 ∧ ∀ j : Fin k, j.val < i.val → b j = 0\n  | none => ∀ i, b i = 0",
+      "categoryId": "33250d00-716b-47a9-b70e-92a22e751ecd",
+      "kind": "lemma",
+      "engine": "lean",
+      "taskType": "computational",
+      "dependencies": [
+        "cd798684-9c22-48a5-b98c-dd889dff7a42"
+      ],
+      "problemIds": [
+        "928da90c-3641-4102-a6d7-fa9b1aae4878"
+      ],
+      "x": 561,
+      "y": -220
+    },
+    {
+      "id": "e0325205-5747-4f03-837e-c93580ec3194",
+      "title": "What a finite search certifies on a K3 square",
+      "statement": "Let A w x y mean that an algebraic cycle represents the class with fiber and divisor coordinates w and action x + y√m on T. Assume the diagonal, all zero-action classes, closure under rational linear combinations and an algebraic representative for every candidate. Use traces of the first and second powers on T, with r = dimℚ T.\n\nA hit supplies the witness for the one-nonscalar-action reduction. Prove that every class in the model is then algebraic. After a miss, prove that all actions generated from the diagonal and these candidates by rational linear combinations and composition are scalar. The predicate generated describes membership in every closed set containing those generators. A miss leaves untested cycles unrestricted.\n\nLean 4 target\n\n∀ (k : Nat) (r m : Rat) (a b L₁ L₂ : Fin k → Rat),\n  r ≠ 0 → m ≠ 0 →\n  (∀ i, L₁ i = r * a i) →\n  (∀ i, L₂ i = r * (a i * a i + m * b i * b i)) →\n  ∀ (n : Nat) (A : (Fin n → Rat) → Rat → Rat → Prop),\n    (∀ w, A w 0 0) →\n    (∀ (w z : Fin n → Rat) (a b c d u v : Rat),\n      A w a b → A z c d →\n      A (fun i => u * w i + v * z i) (u * a + v * c) (u * b + v * d)) →\n    (∃ w, A w 1 0) →\n  (∀ i, ∃ w, A w (a i) (b i)) →\n  let generated : Rat → Rat → Prop := fun x y =>\n    ∀ C : Rat → Rat → Prop,\n      C 1 0 → (∀ i, C (a i) (b i)) →\n      (∀ p q s t u v, C p q → C s t → C (u * p + v * s) (u * q + v * t)) →\n      (∀ p q s t, C p q → C s t → C (p * s + m * q * t) (p * t + q * s)) →\n      C x y\n  match (List.finRange k).find? (fun i => decide (r * L₂ i ≠ L₁ i * L₁ i)) with\n  | some _ => ∀ w x y, A w x y\n  | none => ∀ x y, generated x y → y = 0",
+      "categoryId": "33250d00-716b-47a9-b70e-92a22e751ecd",
+      "kind": "subproof",
+      "engine": "lean",
+      "taskType": "standard",
+      "dependencies": [
+        "e0b20397-2a96-4868-9182-e2543553964e",
+        "e287b169-65d7-496e-9f48-1fcd0861dc76"
+      ],
+      "problemIds": [
+        "928da90c-3641-4102-a6d7-fa9b1aae4878"
+      ],
+      "x": 510,
+      "y": -116
     }
   ]
 }
